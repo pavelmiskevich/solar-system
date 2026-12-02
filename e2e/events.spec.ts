@@ -141,10 +141,16 @@ test.describe('ближайшие события', () => {
     //
     // Долгие задачи здесь не мерятся: на этой скорости сцена на программном
     // рендерере даёт задачи по 300 мс и с закрытым списком. Мерится сам
-    // список - сколько раз он собран заново.
+    // пересчёт - сколько поисков ушло в фоновый поток. Пересборки DOM для
+    // этого не годятся: на медленном раннере ответ приходит, когда дата уже
+    // ушла за окно, и один поиск сворачивается в несколько перестроек
+    // списка, даже когда запросы идут строго раз в три секунды.
+    await logWorkers(page);
     await openScene(page);
     await page.keyboard.press('KeyE');
     await expect(page.locator(panel).first()).toBeVisible({ timeout: EVENT_ROWS_TIMEOUT_MS });
+
+    const searchesBefore = (await workerLog(page)).requests;
 
     await page.evaluate(() => {
       const list = document.querySelector(`[data-panel="events"] .panel-list`)!;
@@ -154,17 +160,103 @@ test.describe('ближайшие события', () => {
       window.sim.clock.timeScale = 20 * 365.25; // сутки модели за секунду
     });
     await page.waitForTimeout(9_000);
-    const rebuilds = await page.evaluate(() => {
+    const { rebuilds, requests } = await page.evaluate(() => {
       window.sim.clock.timeScale = 1;
-      return (window as unknown as { eventRebuilds: { rebuilds: number } }).eventRebuilds.rebuilds;
+      const w = window as unknown as {
+        eventRebuilds: { rebuilds: number };
+        workerLog: WorkerLog;
+      };
+      return { rebuilds: w.eventRebuilds.rebuilds, requests: w.workerLog.requests };
     });
 
-    // За девять секунд - три пересчёта, и ещё один на то, что первый мог
-    // начаться сразу.
-    expect(rebuilds).toBeGreaterThan(0);
-    expect(rebuilds).toBeLessThanOrEqual(4);
+    // За девять секунд - не больше четырёх поисков: первый мог начаться
+    // сразу, каждый следующий не раньше чем через три секунды после
+    // предыдущего. И хоть один обязателен: на этой скорости список
+    // устаревает мгновенно.
+    const searches = requests - searchesBefore;
+    expect(searches).toBeGreaterThan(0);
+    expect(searches).toBeLessThanOrEqual(4);
+    // Список не пересобирается на каждом кадре: перестроек за девять секунд
+    // меньше, чем было бы при пересчёте в каждом - и при ответе, и при
+    // перетасовке строк из прежнего найденного.
+    expect(rebuilds).toBeLessThanOrEqual(8);
     // И список при этом живой: в нём строки, а не вечное «ищу».
     await expect(page.locator(panel).first()).toBeVisible({ timeout: EVENT_ROWS_TIMEOUT_MS });
+  });
+
+  test('запоздалый ответ поиска не подменяет список пустым состоянием', async ({ page }) => {
+    // На медленной машине ответ поиска приходит, когда дата сцены уже ушла за
+    // найденное окно: показывать из такого ответа нечего. Прежде между двумя
+    // поисками список переписывали пустой строкой - а сказать «событий нет»,
+    // когда поиск нашёл целое пятилетнее окно, одно и то же, что соврать.
+    //
+    // Опоздание здесь не случайное, а сделанное руками: каждый ответ потока
+    // задерживается на странице на 1,5 секунды - на скорости 20 лет в секунду
+    // это 30 лет модели, надёжнее любого раннера CI.
+    await page.addInitScript(() => {
+      const delayMs = 1500;
+      window.Worker = new Proxy(Worker, {
+        construct(target, args: ConstructorParameters<typeof Worker>) {
+          const worker = new target(...args);
+          const add = Worker.prototype.addEventListener;
+          worker.addEventListener = function (
+            this: Worker,
+            type: string,
+            handler: EventListenerOrEventListenerObject | null,
+            options?: boolean | AddEventListenerOptions,
+          ) {
+            if (type === 'message' && typeof handler === 'function') {
+              const notify = handler;
+              add.call(
+                this,
+                type,
+                (event: Event) => setTimeout(() => notify(event), delayMs),
+                options,
+              );
+              return;
+            }
+            if (handler) add.call(this, type, handler, options);
+          };
+          return worker;
+        },
+      });
+    });
+    await openScene(page);
+    await page.keyboard.press('KeyE');
+    await expect(page.locator(panel).first()).toBeVisible({ timeout: EVENT_ROWS_TIMEOUT_MS });
+
+    await page.evaluate(() => {
+      const list = document.querySelector(`[data-panel="events"] .panel-list`)!;
+      const log = { empties: 0 };
+      (window as unknown as { eventEmpties: typeof log }).eventEmpties = log;
+      new MutationObserver(() => {
+        if (!list.querySelector('[data-event]')) log.empties += 1;
+      }).observe(list, { childList: true });
+      window.sim.clock.timeScale = 20 * 365.25;
+    });
+    await page.waitForTimeout(9_000);
+    const empties = await page.evaluate(() => {
+      window.sim.clock.timeScale = 1;
+      return (window as unknown as { eventEmpties: { empties: number } }).eventEmpties.empties;
+    });
+    // Ни одного «нет событий» за девять секунд опозданий: прежние строки
+    // переживаются, пока не придёт ответ, на который есть что показать.
+    expect(empties).toBe(0);
+
+    // А когда время убавлено, следующий ответ догоняет дату - и первой в
+    // списке снова встаёт строка не дальше нескольких часов назад, как в
+    // свежем списке.
+    const floor = Date.now() - 4 * 3_600_000;
+    await expect
+      .poll(
+        async () => {
+          const key = await page.locator(panel).first().getAttribute('data-event');
+          const stamp = /\d{4}-\d{2}-\d{2}T\d{2}$/.exec(key ?? '')?.[0];
+          return stamp ? Date.parse(`${stamp}:00:00Z`) : 0;
+        },
+        { timeout: EVENT_ROWS_TIMEOUT_MS },
+      )
+      .toBeGreaterThanOrEqual(floor);
   });
 
   test('в списке есть затмения, противостояния и сближения, и все впереди', async ({ page }) => {

@@ -201,9 +201,18 @@ export class EventList {
   }
 
   private render(found: readonly EventRow[]): void {
+    const now = this.now();
+    const events = visibleRows(found, now);
+
+    // Всё найденное уже прошло - ответ запоздал: на высокой скорости времени
+    // дата уходит за окно поиска, пока он идёт. Прежние строки остаются:
+    // сказать «событий нет», когда поиск нашёл целое окно, - соврать. Список
+    // обновит следующий ответ, а до него честнее показать устаревшее, чем
+    // пустоту.
+    if (events.length === 0 && found.length > 0) return;
+
     this.renderedMs = performance.now();
-    this.shownAt = this.now();
-    const events = visibleRows(found, this.shownAt);
+    this.shownAt = now;
     this.staleAt = visibleUntil(events);
 
     if (events.length === 0) {
