@@ -1,6 +1,9 @@
 name: Дефект
 description: Что-то в сцене выглядит или работает не так
-labels: [дефект]
+labels:
+  - дефект
+  - "type: 🐛 bug"
+  - "priority: medium"
 body:
   - type: markdown
     attributes:
