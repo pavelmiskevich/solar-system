@@ -1,5 +1,8 @@
 name: Задача
 description: Что стоит сделать в сцене
+labels:
+  - "type: ✨ feature"
+  - "priority: low"
 body:
   - type: markdown
     attributes:
