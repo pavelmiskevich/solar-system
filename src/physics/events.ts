@@ -211,8 +211,11 @@ function geocentric(id: string, jd: number): Vec {
  * ловился бы: значение в `from + step` уже выше, чем в `from`. У затмения с
  * шагом в шесть часов это три часа слепоты, у противостояния - полсуток, а
  * список событий ищет ровно от даты сцены: человек, открывший сайт за пару
- * часов до затмения, его в списке не находил. То же у правого края. Найденное
- * за краями отрезка не выдаётся - о нём не спрашивали.
+ * часов до затмения, его в списке не находил. То же у правого края, и там шаг
+ * от начала почти никогда не укладывается в отрезок целиком: средней узлом
+ * последней тройки обязан быть первый узел за `to`, иначе минимум последнего
+ * неполного шага терялся (#232). Найденное за краями отрезка не выдаётся - о нём
+ * не спрашивали.
  */
 export function findMinima(
   f: (jd: number) => number,
@@ -224,7 +227,7 @@ export function findMinima(
   let left = f(from - step);
   let middle = f(from);
 
-  for (let jd = from; jd <= to; jd += step) {
+  for (let jd = from; jd <= to + step; jd += step) {
     const right = f(jd + step);
     if (middle < left && middle <= right) {
       const minimum = refineMinimum(f, jd - step, jd + step);
@@ -267,8 +270,34 @@ function refineMinimum(f: (jd: number) => number, from: number, to: number): num
 }
 
 /**
+ * Узлы грубого перебора: сетка `from + k*step` внутри отрезка и по одному замеру
+ * за каждым из его краёв.
+ *
+ * Замер левее `from` нужен, чтобы отличить корень ровно в `from` от касания нуля
+ * в этой точке: без знака слева эти два случая неотличимы. Правее `to` - чтобы
+ * смена знака в последнем неполном шаге не потерялась: узел сетки почти никогда
+ * не приходится на `to`, и раньше функция в самой правой границе не вычислялась
+ * вовсе (#232). За краями ищется только знак; найденное за краем не выдаётся.
+ */
+function samplePoints(from: number, to: number, step: number): number[] {
+  const points: number[] = [];
+
+  for (let jd = from - step; jd <= to; jd += step) points.push(jd);
+  if (points[points.length - 1]! < to) points.push(to);
+  points.push(to + step);
+
+  return points;
+}
+
+/**
  * Моменты, где функция меняет знак. Дихотомия: половина отрезка, в которой
  * знаки на концах разные, содержит ноль - и так до REFINE_DAYS.
+ *
+ * Ноль ровно в узле - не пропуск, а корень, и выдаётся он один раз своим же
+ * моментом. Чтобы при этом касание нуля не стало ложным пересечением, узлу с
+ * нулевым значением знак не приписывается: перебор ждёт первый ненулевой замер
+ * справа и сравнивает его со знаком левее всего ряда нулей. Ряд нулей задаёт
+ * целую область решения, и моментом считается его начало.
  */
 export function findRoots(
   f: (jd: number) => number,
@@ -277,14 +306,34 @@ export function findRoots(
   step: number,
 ): number[] {
   const found: number[] = [];
-  let previous = f(from);
+  const points = samplePoints(from, to, step);
 
-  for (let jd = from + step; jd <= to; jd += step) {
+  let previousAt = points[0]!;
+  let previous = f(previousAt);
+  let previousSign = Math.sign(previous);
+  let zeroAt = previous === 0 ? previousAt : null;
+
+  for (const jd of points.slice(1)) {
     const current = f(jd);
-    if (previous !== 0 && current !== 0 && Math.sign(previous) !== Math.sign(current)) {
-      found.push(bisect(f, jd - step, jd, previous));
+
+    if (current === 0) {
+      // Первый узел ряда нулей. Решение отложено: знак справа скажет, было ли
+      // это пересечение или касание.
+      zeroAt ??= jd;
+      continue;
     }
+
+    const sign = Math.sign(current);
+    if (previousSign !== 0 && sign !== previousSign) {
+      // В узле функция уже обратилась в ноль - дихотомии там делать нечего.
+      const root = zeroAt ?? bisect(f, previousAt, jd, previous);
+      if (root >= from && root <= to) found.push(root);
+    }
+
+    zeroAt = null;
+    previousAt = jd;
     previous = current;
+    previousSign = sign;
   }
 
   return found;
