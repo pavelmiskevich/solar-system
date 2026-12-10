@@ -87,3 +87,78 @@ describe('выбор тела под курсором', () => {
     expect(hit).toBeNull();
   });
 });
+
+/*
+ * Край видимого диска.
+ *
+ * Планету рисует геометрия, и её видимый край - это луч, касательный к шару.
+ * Угол касания больше дуги radiusKm / distanceKm, и тем сильнее, чем тело
+ * ближе: раньше выбор мерился дугой, поэтому точка между дугой и касательной
+ * оказывалась пустотой - при крупном теле разрыв в сотни пикселей.
+ */
+describe('попадание по видимому краю тела', () => {
+  // Кадр из задачи: 1280 × 600 при вертикальном угле 55° - та рамка, где
+  // промах ловили. Угол здесь именно 55°, как у viewport, а не 50°.
+  const CLOSE_FOV = 55;
+  const CLOSE_WIDTH = 1280;
+  const CLOSE_HEIGHT = 600;
+  const EARTH = 6371;
+
+  function closeCamera(): PerspectiveCamera {
+    const result = new PerspectiveCamera(CLOSE_FOV, CLOSE_WIDTH / CLOSE_HEIGHT, 1, 1e12);
+    result.updateMatrixWorld(true);
+    result.updateMatrix();
+    result.matrixWorldInverse.copy(result.matrixWorld).invert();
+    return result;
+  }
+
+  it('точка у самого видимого края крупной планеты попадает по ней', () => {
+    // Земля в 1.15 её радиуса от камеры закрывает весь кадр. Точка из задачи -
+    // 570 пикселей от середины: касательная даёт радиус 658 пикселя, дуга -
+    // 544, и по дуге этот щелчок считался промахом.
+    const earth = body('earth', [0, 0, -EARTH * 1.15], EARTH);
+
+    const hit = pickBody(70, 300, [earth], closeCamera(), CLOSE_WIDTH, CLOSE_HEIGHT);
+
+    expect(hit?.candidate.id).toBe('earth');
+  });
+
+  it('точка за видимым краем диска не выбирается', () => {
+    // Земля в 2.2 радиуса: касательная - 300 пикселей от середины кадра, дуга
+    // рисовала 289. Исправление не должно раздвигать диск дальше касательной,
+    // иначе промах начнёт попадать в небо вокруг планеты.
+    const earth = body('earth', [0, 0, -EARTH * 2.2], EARTH);
+
+    const hit = pickBody(
+      CLOSE_WIDTH / 2 + 330,
+      CLOSE_HEIGHT / 2,
+      [earth],
+      closeCamera(),
+      CLOSE_WIDTH,
+      CLOSE_HEIGHT,
+    );
+
+    expect(hit).toBeNull();
+  });
+
+  it('камера на поверхности тела всё равно выбирает его', () => {
+    // На поверхности отношение радиуса к расстоянию равно единице - граница
+    // области определения asin. Тело заполняет весь кадр, и промах здесь
+    // означал бы, что радиус стал NaN: тест диска с NaN всегда ложен.
+    const earth = body('earth', [0, 0, -EARTH], EARTH);
+
+    const hit = pickBody(20, 20, [earth], closeCamera(), CLOSE_WIDTH, CLOSE_HEIGHT);
+
+    expect(hit?.candidate.id).toBe('earth');
+  });
+
+  it('камера внутри тела выбирает его, а не теряет из-за NaN', () => {
+    // Внутри шара отношение больше единицы. Силуэт от этого шире прямого угла
+    // не становится, но и числом быть не перестаёт.
+    const earth = body('earth', [0, 0, -EARTH * 0.9], EARTH);
+
+    const hit = pickBody(20, 20, [earth], closeCamera(), CLOSE_WIDTH, CLOSE_HEIGHT);
+
+    expect(hit?.candidate.id).toBe('earth');
+  });
+});
