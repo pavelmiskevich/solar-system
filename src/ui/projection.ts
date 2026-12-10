@@ -49,7 +49,16 @@ export function projectToScreen(
   return true;
 }
 
-/** Угловой радиус тела на экране в пикселях. */
+/** Пикселей на радиан по вертикали: во сколько пикселей укладывается угол в 1 рад. */
+function pixelsPerRadian(fovDeg: number, heightPx: number): number {
+  return heightPx / (fovDeg * DEG);
+}
+
+/**
+ * Угловой радиус тела на экране в пикселях для малых углов: угол взят дугой
+ * radiusKm / distanceKm. Для тела, которое занимает заметную часть кадра, этот
+ * угол меньше угла касательной - см. silhouetteRadiusPixels.
+ */
 export function angularRadiusPixels(
   radiusKm: number,
   distanceKm: number,
@@ -57,6 +66,29 @@ export function angularRadiusPixels(
   heightPx: number,
 ): number {
   if (distanceKm <= 0) return Infinity;
-  const radiansPerPixel = (fovDeg * DEG) / heightPx;
-  return radiusKm / distanceKm / radiansPerPixel;
+  return (radiusKm / distanceKm) * pixelsPerRadian(fovDeg, heightPx);
+}
+
+/**
+ * Радиус видимого диска шара на экране в пикселях.
+ *
+ * Видимый край тела - это луч, касательный к шару, а не точка на экваторе.
+ * Касательная с осью взгляда даёт прямоугольный треугольник с гипотенузой
+ * distanceKm, поэтому половинный угол силуэта равен asin(radiusKm / distanceKm).
+ * Дуга radiusKm / distanceKm меньше этого угла, и разрыв растёт вместе с
+ * угловым размером тела: у тела в 1.15 радиуса от камеры он - пятая часть
+ * радиуса, сотни пикселей.
+ */
+export function silhouetteRadiusPixels(
+  radiusKm: number,
+  distanceKm: number,
+  fovDeg: number,
+  heightPx: number,
+): number {
+  if (distanceKm <= 0) return Infinity;
+  // Камера на поверхности и внутри шара даёт отношение >= 1: за пределами
+  // области определения asin был бы NaN, а тест диска с NaN всегда промах.
+  // Дальше прямого угла силуэт не растёт - тело уже закрыло весь кадр.
+  const sine = Math.min(radiusKm / distanceKm, 1);
+  return Math.asin(sine) * pixelsPerRadian(fovDeg, heightPx);
 }

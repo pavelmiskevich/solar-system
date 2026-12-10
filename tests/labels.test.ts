@@ -10,6 +10,7 @@ import {
 import {
   angularRadiusPixels,
   projectToScreen,
+  silhouetteRadiusPixels,
   type ScreenPoint,
 } from '../src/ui/projection';
 
@@ -90,6 +91,58 @@ describe('angularRadiusPixels', () => {
   it('Земля с расстояния в тысячу радиусов занимает меньше пикселя по радиусу', () => {
     // Проверка порядка величин: именно из-за неё далёкие тела рисуются точкой.
     expect(angularRadiusPixels(6378, 6378 * 1000, 55, HEIGHT)).toBeLessThan(1);
+  });
+});
+
+/*
+ * Рядом с тестом малого угла, потому что эти два радиуса обязаны сходиться
+ * там, где малый угол верен, и расходиться ровно на величину угла касания
+ * там, где он уже не верен.
+ */
+describe('silhouetteRadiusPixels', () => {
+  const radiansPerPixel = ((55 * Math.PI) / 180) / HEIGHT;
+
+  it('далёкое тело: радиус совпадает с малым углом с точностью до пиксельной доли', () => {
+    // asin(x) и x при малых x различаются на x²/6 относительных единиц: у тела
+    // в тысячу радиусов это ~2e-7. Выбор далёких точечных тел не меняется.
+    const radius = 6378;
+    const distance = radius * 1000;
+
+    const arc = angularRadiusPixels(radius, distance, 55, HEIGHT);
+    const limb = silhouetteRadiusPixels(radius, distance, 55, HEIGHT);
+
+    expect(limb / arc).toBeCloseTo(1, 6);
+    // Касательная всегда длиннее дуги - иначе радиус диска стал бы меньше
+    // видимого тела, и промах у лимба только вырос бы.
+    expect(limb).toBeGreaterThanOrEqual(arc);
+  });
+
+  it('близкое тело: край диска задаёт касательная к шару, а не дуга', () => {
+    // Независимая запись того же треугольника: катет radius, второй катет -
+    // длина касательной sqrt(d² - radius²), тангенс угла относит их друг к другу.
+    const radius = 6378;
+    const distance = radius * 1.15;
+    const tangent = Math.atan2(radius, Math.sqrt(distance * distance - radius * radius));
+
+    const limb = silhouetteRadiusPixels(radius, distance, 55, HEIGHT);
+    const arc = angularRadiusPixels(radius, distance, 55, HEIGHT);
+
+    expect(limb).toBeCloseTo(tangent / radiansPerPixel, 6);
+    // Тот самый разрыв, из-за которого щелчок у края промахивался: сотни
+    // пикселей в кадре, где планета заняла почти весь экран.
+    expect(limb - arc).toBeGreaterThan(100);
+  });
+
+  it('камера на поверхности и внутри шара: аргумент asin ограничен, радиус конечен', () => {
+    for (const distance of [6378, 6378 * 0.5]) {
+      const limb = silhouetteRadiusPixels(6378, distance, 55, HEIGHT);
+
+      // NaN здесь означал бы, что тело перестало выбираться вовсе. Прямым
+      // углом силуэт и останавливается: сколько камера ни ушла внутрь, шире
+      // кадра тело уже не станет.
+      expect(Number.isFinite(limb)).toBe(true);
+      expect(limb).toBeCloseTo(Math.PI / 2 / radiansPerPixel, 6);
+    }
   });
 });
 

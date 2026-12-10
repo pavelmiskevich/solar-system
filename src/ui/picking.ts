@@ -1,6 +1,6 @@
 import type { PerspectiveCamera, Vector3 } from 'three';
 
-import { angularRadiusPixels, projectToScreen, type ScreenPoint } from './projection';
+import { projectToScreen, silhouetteRadiusPixels, type ScreenPoint } from './projection';
 
 /**
  * Выбор тела под курсором.
@@ -72,7 +72,9 @@ export function pickBody<T extends PickCandidate>(
     if (!projectToScreen(candidate.renderPosition, camera, widthPx, heightPx, point)) continue;
 
     const distancePx = Math.hypot(point.x - x, point.y - y);
-    const radiusPx = angularRadiusPixels(candidate.radius, point.depth, camera.fov, heightPx);
+    // Диском считаем силуэт, а не дугу: иначе точка у видимого края крупной
+    // планеты остаётся за диском, и щелчок по планете проходит мимо неё.
+    const radiusPx = silhouetteRadiusPixels(candidate.radius, point.depth, camera.fov, heightPx);
 
     if (distancePx <= radiusPx) {
       if (point.depth < discDepth) {
