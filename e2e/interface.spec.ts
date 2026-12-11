@@ -539,6 +539,40 @@ test.describe('интерфейс', () => {
     await expect(page.locator('#hud')).toContainText('×10');
   });
 
+  test('у Солнца при смене множителя камера остаётся у Солнца', async ({ page }) => {
+    // Свободная камера в 3.397 солнечных радиуса от центра - вид из задачи.
+    // Ближайшей поверхностью там считался Меркурий: при ×10 камера улетала на
+    // 86 солнечных радиусов - к раздутой планете, которую выбрала себе в опоры.
+    const errors = await openScene(page, {
+      url: '/?lang=en&d=2026-01-01T00:00:00Z&p=1&x=0&y=0&z=2365380&yaw=0&pitch=0',
+    });
+
+    // Строка ближайшего тела: в задаче там было Mercury, 0.449 AU.
+    await expect(page.locator('#hud')).toContainText(/nearest\s+Sun,/);
+
+    const view = () =>
+      page.evaluate(() => ({
+        size: window.sim.system.getSizeExaggeration(),
+        sunRadii:
+          window.sim.flight.worldPosition.distanceTo(window.sim.sun.worldPosition) /
+          window.sim.sun.visualRadius,
+      }));
+
+    const before = await view();
+    expect(before.size).toBe(1);
+    expect(before.sunRadii).toBeCloseTo(3.397, 2);
+
+    await page.keyboard.press('KeyM');
+    await waitForFrames(page, 3);
+
+    const after = await view();
+    expect(after.size).toBe(10);
+    // Тело-опора выросло в десять раз - во столько же раз отодвинулась камера.
+    expect(after.sunRadii).toBeCloseTo(before.sunRadii, 2);
+
+    expectNoErrors(errors);
+  });
+
   test('на каждой ступени множителя спутники снаружи планет, линии орбит с ними', async ({ page }) => {
     const errors = await openScene(page);
 

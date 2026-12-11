@@ -17,6 +17,7 @@ import {
   MOONS,
   MOON_MASS_FRACTION,
   PLANETS,
+  SUN,
   eclipseCasters,
   type BodyDefinition,
 } from '../data/bodies';
@@ -454,22 +455,36 @@ export class SolarSystem {
   }
 
   /**
-   * Расстояние до ближайшей поверхности - им задаётся масштаб скорости полёта.
-   * Солнце сюда не входит: его добавляет вызывающая сторона, чтобы система
-   * не зависела от объекта Солнца.
+   * Ближайшая поверхность: ею задаётся масштаб скорости полёта, её показывает
+   * HUD, по ней камера выбирает опору при смене множителя размеров.
+   *
+   * Солнце в `bodies` не числится: его создаёт вызывающая сторона. Поэтому его
+   * положение и видимый радиус приходят аргументами и участвуют в обходе наравне
+   * с телами. Без них наблюдатель между Солнцем и Меркурием получал ближайшим
+   * Меркурий: при раздувании тел опорой становилась планета, и камера улетала на
+   * десятки миллионов километров от светила, у которого стояла.
+   *
+   * Отрицательное расстояние означает, что точка внутри поверхности.
+   *
+   * @param sunPosition положение Солнца, км (ноль гелиоцентрической системы)
+   * @param sunRadius видимый радиус Солнца с учётом множителя размера, км
    */
-  distanceToNearestSurface(worldPosition: Vector3): { distance: number; body: Body | null } {
-    let best = Infinity;
-    let nearest: Body | null = null;
+  distanceToNearestSurface(
+    worldPosition: Vector3,
+    sunPosition: Vector3,
+    sunRadius: number,
+  ): { distance: number; id: string } {
+    let best = worldPosition.distanceTo(sunPosition) - sunRadius;
+    let nearest = SUN.id;
 
     for (const body of this.bodies) {
       const distance = worldPosition.distanceTo(body.worldPosition) - body.visualRadius;
       if (distance < best) {
         best = distance;
-        nearest = body;
+        nearest = body.definition.id;
       }
     }
 
-    return { distance: best, body: nearest };
+    return { distance: best, id: nearest };
   }
 }
