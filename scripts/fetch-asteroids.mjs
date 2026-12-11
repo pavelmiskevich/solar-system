@@ -3,6 +3,8 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { A_MAX, parsePopulation } from './asteroid-records.mjs';
+
 /**
  * Сборка каталога малых тел.
  *
@@ -43,7 +45,6 @@ const POPULATIONS = [
 ];
 
 /** Кванты упаковки - см. комментарий в src/data/asteroids.ts. */
-const A_MAX = 6;
 const H_OFFSET = 2;
 const H_SCALE = 8;
 
@@ -176,37 +177,7 @@ async function fetchPopulation({ classes, limit, title }) {
   }
 
   const payload = await response.json();
-  const index = Object.fromEntries(payload.fields.map((name, i) => [name, i]));
-
-  const rows = [];
-  for (const record of payload.data) {
-    const body = {
-      name: record[index.full_name],
-      a: Number(record[index.a]),
-      e: Number(record[index.e]),
-      i: Number(record[index.i]),
-      om: Number(record[index.om]),
-      w: Number(record[index.w]),
-      ma: Number(record[index.ma]),
-      H: Number(record[index.H]),
-      epoch: Number(record[index.epoch]),
-    };
-
-    // Запись без какого-нибудь элемента нарисовать нельзя, а молча поставить
-    // ноль значит положить тело в центр Солнца.
-    const complete = [body.a, body.e, body.i, body.om, body.w, body.ma, body.H, body.epoch];
-    if (!complete.every(Number.isFinite)) continue;
-    if (body.a <= 0 || body.a >= A_MAX || body.e >= 1) continue;
-
-    rows.push(body);
-  }
-
-  if (rows.length === 0) throw new Error(`Население «${title}» вернулось пустым`);
-
-  // Порядок по размеру: первыми в группе идут самые крупные тела, и глазами
-  // проверять сгенерированное проще - в голове списка знакомые имена.
-  rows.sort((a, b) => a.H - b.H);
-  return rows;
+  return parsePopulation(payload, title);
 }
 
 function mostCommon(values) {

@@ -5,6 +5,7 @@ import { ASTEROID_COUNT, ASTEROID_GROUPS } from '../src/data/asteroids.generated
 import { PLANETS } from '../src/data/bodies';
 import { DEG, RAD } from '../src/core/units';
 import { normalizeRadians, positionAt } from '../src/physics/kepler';
+import { parsePopulation } from '../scripts/asteroid-records.mjs';
 
 describe('каталог малых тел', () => {
   it('разбирается целиком и совпадает по числу записей', () => {
@@ -297,5 +298,135 @@ describe('единицы каталога', () => {
       const expected = 0.9856076686 * DEG * Math.pow(catalog.semiMajorAxis[i]!, -1.5);
       expect(catalog.meanMotion[i]!).toBeCloseTo(expected, 8);
     }
+  });
+});
+
+describe('разбор ответа базы малых тел', () => {
+  /**
+   * Разбор - scripts/asteroid-records.mjs, сюда пришли четыре вещи: пропуск
+   * обязательного элемента не должен притворяться нулем, настоящий ноль
+   * обязан выживать, пустая группа - падать, а не писать битый каталог, и
+   * закоммиченный каталог обязан этим правилам следовать.
+   */
+
+  /** Поля строки ответа в том порядке, которого просит запрос. */
+  const FIELDS = ['full_name', 'a', 'e', 'i', 'om', 'w', 'ma', 'H', 'epoch'];
+
+  type Cell = string | number | null | undefined;
+
+  function response(...records: Cell[][]) {
+    return { fields: FIELDS, data: records };
+  }
+
+  /** Штатная запись, у которой можно заменить отдельные элементы. */
+  function rowOf(overrides: Record<string, Cell> = {}): Cell[] {
+    const cells: Record<string, Cell> = {
+      full_name: '1 Ceres',
+      a: '2.769257',
+      e: '0.07552',
+      i: '10.606',
+      om: '80.33',
+      w: '73.6',
+      ma: '95.99',
+      H: '3.34',
+      epoch: '2460400.5',
+    };
+    Object.assign(cells, overrides);
+    return FIELDS.map((name) => cells[name]);
+  }
+
+  it('держит запись с настоящими нулями в элементах', () => {
+    // Нулевой эксцентриситет - круговая орбита, нулевые углы и величина -
+    // законные значения, а не пропуски. Отбрасывать их генератор не права.
+    const rows = parsePopulation(
+      response(rowOf({ e: 0, i: '0', om: '0.0', w: 0, ma: '0', H: '0.0' })),
+      'главный пояс',
+    );
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ e: 0, i: 0, om: 0, w: 0, ma: 0, H: 0 });
+    expect(rows[0]!.epoch).toBeCloseTo(2460400.5, 6);
+  });
+
+  it('отбрасывает запись с пропущенным обязательным элементом', () => {
+    // Из задачи: строка с null в e и epoch молча проходила и давала нулевую
+    // орбиту на эпоху 0. Одна такая запись - пустая группа, и генератор
+    // обязан упасть, а не писать каталог.
+    expect(() => parsePopulation(response(rowOf({ e: null, epoch: null })), 'главный пояс')).toThrow(
+      /Население «главный пояс» вернулось пустым/,
+    );
+
+    // Вперемешку со штатной записью бракованная отбрасывается, а живая
+    // сохраняет свои элементы, а не нули соседа.
+    const rows = parsePopulation(
+      response(rowOf(), rowOf({ full_name: 'дырка', e: null, epoch: null })),
+      'главный пояс',
+    );
+    expect(rows.map((body) => body.name)).toEqual(['1 Ceres']);
+    expect(rows[0]!.e).toBeCloseTo(0.07552, 6);
+  });
+
+  it('считает пропуском пустую строку и пробелы', () => {
+    // Number('') и Number('   ') дают ровно 0, и проверка на конечномость
+    // такое пропускает: пустота обязана отсеиваться до преобразования.
+    expect(() => parsePopulation(response(rowOf({ e: '', epoch: '   ' })), 'главный пояс')).toThrow(
+      /Население «главный пояс» вернулось пустым/,
+    );
+  });
+
+  it('отбрасывает запись без поля целиком', () => {
+    // Короткий кортеж: у epoch значения нет вовсе.
+    expect(() => parsePopulation(response(rowOf().slice(0, 8)), 'троянцы Юпитера')).toThrow(
+      /Население «троянцы Юпитера» вернулось пустым/,
+    );
+  });
+
+  it('ловит годные записи среди мусора и сортирует по величине', () => {
+    const rows = parsePopulation(
+      response(
+        rowOf({ full_name: 'дырка', e: null }),
+        rowOf({ full_name: 'не число', a: 'abc' }),
+        rowOf({ full_name: 'нет полуоси', a: '0' }),
+        rowOf({ full_name: 'не эллипс', e: '1.2' }),
+        rowOf({ full_name: 'дальше упаковки', a: '7' }),
+        rowOf({ full_name: '4 Vesta', H: '3.20' }),
+        rowOf({ full_name: '2 Pallas', H: '4.14' }),
+      ),
+      'главный пояс',
+    );
+
+    expect(rows.map((body) => body.name)).toEqual(['4 Vesta', '2 Pallas']);
+  });
+
+  it('пустая после фильтрации группа - ошибка, а не битый каталог', () => {
+    expect(() =>
+      parsePopulation(response(rowOf({ a: 'abc' }), rowOf({ e: '1.5' })), 'околоземные'),
+    ).toThrow(/Население «околоземные» вернулось пустым/);
+  });
+
+  it('закоммиченный каталог проходит эти фильтры целиком', () => {
+    // Генератор на этой машине не запустить: нет сети до базы JPL. Поэтому
+    // проверяем сам зашитый в репозиторий результат: элементы, собранные
+    // обратно в формат ответа, проходят новые фильтры без единой потери.
+    // Так тест связывает закоммиченный каталог с правилами его сборки.
+    const catalog = asteroidCatalog();
+    const rows: string[][] = [];
+    for (let i = 0; i < catalog.count; i += 1) {
+      rows.push([
+        `тело ${i}`,
+        catalog.semiMajorAxis[i]!.toFixed(6),
+        catalog.eccentricity[i]!.toFixed(6),
+        (catalog.inclination[i]! * RAD).toFixed(6),
+        (catalog.node[i]! * RAD).toFixed(6),
+        (catalog.argPeriapsis[i]! * RAD).toFixed(6),
+        (catalog.meanAnomaly[i]! * RAD).toFixed(6),
+        catalog.magnitude[i]!.toFixed(3),
+        catalog.epoch.toFixed(1),
+      ]);
+    }
+
+    expect(parsePopulation(response(...rows), 'закоммиченный каталог')).toHaveLength(
+      ASTEROID_COUNT,
+    );
   });
 });
