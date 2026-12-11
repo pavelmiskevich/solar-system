@@ -3,6 +3,8 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { A_MAX, REQUIRED_COLUMNS, parseBodies, toCommonEpoch } from './asteroid-catalog.mjs';
+
 /**
  * Сборка каталога малых тел.
  *
@@ -13,6 +15,10 @@ import { fileURLToPath } from 'node:url';
  * сборка не должна зависеть от сети.
  *
  *   node scripts/fetch-asteroids.mjs
+ *
+ * Разбором ответа и приведением к общей эпохе заведует
+ * scripts/asteroid-catalog.mjs: там этому есть тесты на подставном ответе
+ * (tests/asteroidCatalog.test.ts), а здесь остаются сеть, упаковка и запись.
  *
  * Отбор идёт по населениям, и у каждого свой предел абсолютной величины.
  * Единый предел здесь не работает: астероид тем ярче в абсолютной величине,
@@ -43,14 +49,10 @@ const POPULATIONS = [
 ];
 
 /** Кванты упаковки - см. комментарий в src/data/asteroids.ts. */
-const A_MAX = 6;
 const H_OFFSET = 2;
 const H_SCALE = 8;
 
 const BYTES_PER_ASTEROID = 12;
-
-/** Гауссова постоянная: средняя суточная долгота при a = 1 а.е., град/сут. */
-const GAUSS_DEG_PER_DAY = 0.9856076686;
 
 const OUTPUT = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -70,18 +72,10 @@ if (all.length === 0) throw new Error('База малых тел вернула
 /*
  * Единая эпоха. JPL отдаёт элементы почти всех тел на одну дату, но «почти» -
  * не то слово, на котором стоит строить каталог: запись с чужой эпохой встала
- * бы в сцене не туда, и заметить это было бы нечем. Поэтому эпоха берётся как
- * самая частая, а выбившиеся тела доводятся до неё средним движением.
+ * бы в сцене не туда, и заметить это было бы нечем. Эпоху и перенос выбившихся
+ * тел считает toCommonEpoch.
  */
-const epoch = mostCommon(all.map((body) => body.epoch));
-let shifted = 0;
-for (const body of all) {
-  if (body.epoch === epoch) continue;
-  const meanMotion = GAUSS_DEG_PER_DAY / Math.pow(body.a, 1.5);
-  body.ma = normalizeDegrees(body.ma + meanMotion * (epoch - body.epoch));
-  body.epoch = epoch;
-  shifted += 1;
-}
+const { epoch, shifted } = toCommonEpoch(all);
 if (shifted > 0) console.log(`Приведено к общей эпохе: ${shifted} тел`);
 
 const bytes = new Uint8Array(all.length * BYTES_PER_ASTEROID);
@@ -164,7 +158,7 @@ console.log(
  */
 async function fetchPopulation({ classes, limit, title }) {
   const query = new URLSearchParams({
-    fields: 'full_name,a,e,i,om,w,ma,H,epoch',
+    fields: REQUIRED_COLUMNS.join(','),
     'sb-class': classes,
     'sb-cdata': JSON.stringify({ AND: [`H|LT|${limit}`] }),
     'full-prec': 'true',
@@ -176,47 +170,24 @@ async function fetchPopulation({ classes, limit, title }) {
   }
 
   const payload = await response.json();
-  const index = Object.fromEntries(payload.fields.map((name, i) => [name, i]));
+  const { bodies, dropped } = parseBodies(payload.fields, payload.data);
 
-  const rows = [];
-  for (const record of payload.data) {
-    const body = {
-      name: record[index.full_name],
-      a: Number(record[index.a]),
-      e: Number(record[index.e]),
-      i: Number(record[index.i]),
-      om: Number(record[index.om]),
-      w: Number(record[index.w]),
-      ma: Number(record[index.ma]),
-      H: Number(record[index.H]),
-      epoch: Number(record[index.epoch]),
-    };
-
-    // Запись без какого-нибудь элемента нарисовать нельзя, а молча поставить
-    // ноль значит положить тело в центр Солнца.
-    const complete = [body.a, body.e, body.i, body.om, body.w, body.ma, body.H, body.epoch];
-    if (!complete.every(Number.isFinite)) continue;
-    if (body.a <= 0 || body.a >= A_MAX || body.e >= 1) continue;
-
-    rows.push(body);
+  // Неполных и бракованных строк не отбрасывать нельзя, но и молча терять их
+  // тоже: половину населения можно недополучить именно так.
+  if (dropped.total > 0) {
+    console.log(
+      `  ${title}: отброшено ${dropped.total} строк ` +
+        `(нет элементов: ${dropped.incomplete}, не годится: ${dropped.invalid}). ` +
+        `Первые: ${dropped.samples.join('; ')}`,
+    );
   }
 
-  if (rows.length === 0) throw new Error(`Население «${title}» вернулось пустым`);
+  if (bodies.length === 0) throw new Error(`Население «${title}» вернулось пустым`);
 
   // Порядок по размеру: первыми в группе идут самые крупные тела, и глазами
   // проверять сгенерированное проще - в голове списка знакомые имена.
-  rows.sort((a, b) => a.H - b.H);
-  return rows;
-}
-
-function mostCommon(values) {
-  const counts = new Map();
-  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
-  let best = values[0];
-  for (const [value, count] of counts) {
-    if (count > counts.get(best)) best = value;
-  }
-  return best;
+  bodies.sort((x, y) => x.H - y.H);
+  return bodies;
 }
 
 function normalizeDegrees(angle) {
