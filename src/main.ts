@@ -891,7 +891,9 @@ function applySizeExaggeration(next: number): void {
 
   const anchor =
     (frame.targetId ? findTarget(frame.targetId) : undefined) ??
-    findTarget(system.distanceToNearestSurface(flight.worldPosition).body?.definition.id ?? '');
+    findTarget(
+      system.distanceToNearestSurface(flight.worldPosition, sun.worldPosition, sun.visualRadius).id,
+    );
 
   // Отступ снимается до смены множителя: вместе с орбитами спутников растёт
   // и качка Земли вокруг барицентра, так что тело-якорь само сдвинется.
@@ -968,11 +970,14 @@ const loop = new RenderLoop((dt, elapsed, frameSeconds) => {
   }
 
   const distanceToSun = flight.worldPosition.length();
-  const nearest = system.distanceToNearestSurface(flight.worldPosition);
-  const distanceToSurface = Math.max(
-    Math.min(nearest.distance, distanceToSun - sun.visualRadius),
-    1,
+  const nearest = system.distanceToNearestSurface(
+    flight.worldPosition,
+    sun.worldPosition,
+    sun.visualRadius,
   );
+  // Нижняя граница нужна скорости полёта: у самой поверхности и внутри тела
+  // шаг не должен обнуляться или становиться отрицательным.
+  const distanceToSurface = Math.max(nearest.distance, 1);
 
   // Перелёт, орбитальный режим и свободный полёт не могут двигать камеру
   // одновременно, и порядок здесь - порядок старшинства.
@@ -1126,7 +1131,7 @@ const loop = new RenderLoop((dt, elapsed, frameSeconds) => {
     distanceToSunKm: distanceToSun,
     date: clock.date,
     timeScale: clock.describeScale(),
-    nearestBody: bodyName(nearest.body?.definition.id ?? 'sun'),
+    nearestBody: bodyName(nearest.id),
     nearestDistanceKm: Math.max(nearest.distance, 0),
     frame: frameTargetName(),
     aim: aimTargetName(),
