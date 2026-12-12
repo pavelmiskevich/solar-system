@@ -17,8 +17,10 @@ import type { FlightControls } from './flight';
  *    порядков, и при линейной интерполяции почти весь перелёт выглядит как
  *    неподвижная звезда, а последняя доля секунды - как удар в планету.
  *    В логарифме тело растёт на экране равномерно всю дорогу.
- * 2. Цель пересчитывается каждый кадр. Планета за время перелёта смещается на
- *    сотни тысяч километров, и точка, вычисленная на старте, промахнётся.
+ * 2. Цель пересчитывается каждый кадр, и начало отсчёта тоже. Планета за
+ *    время перелёта смещается на сотни тысяч километров, а дата сцены может
+ *    измениться сразу при выборе готового вида: точка, вычисленная один раз
+ *    на старте, промахнётся, и промах камера увидит первым же кадром.
  * 3. Камера всё время смотрит на цель. Это и ориентир, и единственный способ
  *    увидеть, что перелёт вообще происходит.
  */
@@ -127,6 +129,8 @@ export class TravelController {
   private startDistance = 1;
 
   private readonly startDirection = new Vector3();
+  /** Где стояла камера на старте, мировые координаты, км. */
+  private readonly startPosition = new Vector3();
   private readonly endPosition = new Vector3();
   private readonly endDirection = new Vector3();
   private readonly direction = new Vector3();
@@ -152,7 +156,9 @@ export class TravelController {
   }
 
   /**
-   * @param cameraPosition текущее положение камеры, км
+   * Начать перелёт из точки, где камера стоит сейчас.
+   *
+   * @param cameraPosition текущее положение камеры, мировые координаты, км
    * @param sunWorldPosition положение Солнца, км
    */
   start(
@@ -167,16 +173,8 @@ export class TravelController {
       ? { direction: arrival.direction.clone().normalize(), distance: arrival.distance }
       : null;
 
-    this.startDirection.subVectors(cameraPosition, target.worldPosition);
-    this.startDistance = this.startDirection.length();
-
-    // Уже стоим в цели - направление подлёта неизвестно, берём любое разумное.
-    if (this.startDistance < 1e-6) {
-      this.startDirection.set(0, 0, 1);
-      this.startDistance = target.radius * ARRIVAL_RADII;
-    } else {
-      this.startDirection.divideScalar(this.startDistance);
-    }
+    this.startPosition.copy(cameraPosition);
+    this.measureStart(target);
 
     this.resolveArrival(cameraPosition, sunWorldPosition);
     this.duration = travelDuration(
@@ -198,6 +196,11 @@ export class TravelController {
     const target = this.target;
     if (!target) return false;
 
+    // Начало отсчёта переснимается каждый кадр: между start и этим кадром дата
+    // сцены успевает смениться, и направление, замеренное против прежнего
+    // положения цели, дало бы скачок камеры на сотни миллионов километров.
+    this.measureStart(target);
+
     this.elapsed += dt;
     const s = easeInOut(this.elapsed / this.duration);
 
@@ -217,6 +220,34 @@ export class TravelController {
     }
 
     return true;
+  }
+
+  /**
+   * Направление и расстояние от стартовой точки камеры до цели.
+   *
+   * Снимаются заново каждый кадр, а не один раз на старте. Тело за время
+   * перелёта пересчитывается вместе с датой сцены, и стартовая дата при этом
+   * меняется сразу, а орбиты - только следующим кадром: готовые виды и события
+   * ставят дату и тут же зовут start. Замер, снятый против прежнего положения
+   * цели, на первом же кадре прибавлялся к новому - камера прыгала на 280 млн
+   * км, чтобы потом лететь от точки, в которой никогда не была (#226).
+   *
+   * Пересчёт стоит две операции над вектором и держит главное обещание
+   * перелёта: начинается он там, где камера стоит сейчас. Длительность при
+   * этом остаётся замеренной на старте, иначе каждые шестьдесятых секунды
+   * перелёт начинался бы заново.
+   */
+  private measureStart(target: TravelTarget): void {
+    this.startDirection.subVectors(this.startPosition, target.worldPosition);
+    this.startDistance = this.startDirection.length();
+
+    // Уже стоим в цели - направление подлёта неизвестно, берём любое разумное.
+    if (this.startDistance < 1e-6) {
+      this.startDirection.set(0, 0, 1);
+      this.startDistance = target.radius * ARRIVAL_RADII;
+    } else {
+      this.startDirection.divideScalar(this.startDistance);
+    }
   }
 
   /** Точка прибытия и направление на неё от цели. */
