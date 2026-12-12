@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Euler, Quaternion, Vector3 } from 'three';
 
+import { SimClock, EARLIEST_JD, LATEST_JD } from '../src/core/clock';
 import { DEG, julianDayFromDate } from '../src/core/units';
 import {
   ONGOING_DAYS,
@@ -140,6 +141,72 @@ describe('ближайшие события', () => {
 
   it('прошедшее накануне затмение в список не попадает', () => {
     expect(eclipseIn(upcomingEvents(eclipse.jd + 1, 0.1))).toBe(false);
+  });
+});
+
+/**
+ * Окно поиска в границах диапазона дат.
+ *
+ * Строка списка - это ещё и предложение поставить сцену на её дату, а дата
+ * сцены ограничена `EARLIEST_JD` и `LATEST_JD`. Строка за краем обещает то,
+ * чего сцена сделать не может: `clock.jd` зажимает дату, камера уходит на
+ * событие, а часы остаются на прежней дате - положение камеры и положение
+ * планет начинают относиться к разным суткам (#227).
+ */
+describe('окно поиска в границах диапазона дат', () => {
+  /** Год в сутках - та же мера, что в `searchWindow`. */
+  const YEAR = 365.25;
+
+  it('у последней даты в списке нет событий за пределом диапазона', () => {
+    const rows = upcomingEvents(LATEST_JD, 0.1);
+
+    expect(rows.filter((row) => row.jd > LATEST_JD).map((row) => row.date.toISOString())).toEqual(
+      [],
+    );
+  });
+
+  it('последние часы диапазона дают пустой список', () => {
+    // До 12:00 31 декабря 2600 года окно сжимается до трёх часов, и они пусты:
+    // ближайшее событие - тень Мимаса на Сатурне - наступает в 13:34, уже за
+    // краем. Честный ответ здесь - «ничего не найдено», а не пять лет 2601 года.
+    expect(upcomingEvents(LATEST_JD, 0.1)).toEqual([]);
+  });
+
+  it('у первой даты в списке нет событий раньше начала диапазона', () => {
+    // Запас назад на ONGOING_DAYS нужен идущим событиям, но не право выходить
+    // за 1600 год: 31.12.1599, 22:05 - тень Фобоса, которую сцена поставить
+    // не может.
+    const rows = upcomingEvents(EARLIEST_JD, 0.1);
+
+    expect(rows.filter((row) => row.jd < EARLIEST_JD).map((row) => row.date.toISOString())).toEqual(
+      [],
+    );
+  });
+
+  it('каждую показанную у края строку можно открыть на её дату', () => {
+    // Дата строки проходит через тот же setter, что и выбор из списка: если он
+    // её изменил, строка обещала дату, которой не будет.
+    const rows = upcomingEvents(LATEST_JD - 40, 0.1);
+    expect(rows.length).toBeGreaterThan(0);
+
+    const clock = new SimClock(new Date(Date.UTC(2026, 0, 1)), 1);
+    for (const row of rows) {
+      clock.jd = row.jd;
+      expect(clock.jd, `${row.title} на ${row.date.toISOString()}`).toBe(row.jd);
+    }
+  });
+
+  it('в середине диапазона окно остаётся полным', () => {
+    const from = jd('2026-06-01T00:00:00Z');
+    const rows = upcomingEvents(from, 0.1);
+    const dates = rows.map((row) => row.jd);
+
+    expect(rows.length).toBeGreaterThan(0);
+    expect(Math.min(...dates)).toBeGreaterThanOrEqual(from - ONGOING_DAYS);
+    expect(Math.max(...dates)).toBeLessThanOrEqual(from + 0.1 * YEAR);
+    // И вперёд окно смотрит на годы, а не на дни: иначе список кончался бы
+    // раньше, чем человек успевает его прочесть.
+    expect(Math.max(...dates)).toBeGreaterThan(from + 30);
   });
 });
 
