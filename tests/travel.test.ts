@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { PerspectiveCamera, Vector3 } from 'three';
 
+import { FlightControls } from '../src/camera/flight';
 import {
+  TravelController,
   easeInOut,
   interpolateDistance,
   slerpDirection,
@@ -198,5 +200,104 @@ describe('pickBody', () => {
     const hit = pickBody(WIDTH / 2, HEIGHT / 2, [ganymede, jupiter], camera(), WIDTH, HEIGHT);
 
     expect(hit?.candidate.id).toBe('jupiter');
+  });
+});
+
+/**
+ * Начало перелёта после смены даты.
+ *
+ * Готовый вид и событие сначала ставят дату сцены, а тела переезжают на новую
+ * дату только со следующим кадром. Стартовые направление и расстояние, снятые
+ * против прежнего положения цели, на этом же кадре прибавляются к новому:
+ * камера скачет на сотни миллионов километров, а лететь ей после этого от
+ * точки, которой никогда не было (#226).
+ */
+describe('начало перелёта после смены даты', () => {
+  /**
+   * Заглушки на события. Полёт при создании подписывается на мышь и клавиатуру,
+   * а больше ничего от страницы не берёт: здесь проверяется его математика.
+   */
+  const listeners = { addEventListener() {}, removeEventListener() {} };
+  Object.assign(globalThis, { document: listeners, window: listeners });
+
+  /** Тело, которое можно передвинуть, - так же, как это делает пересчёт орбит. */
+  const body = (id: string, position: Vector3, radius: number) => ({
+    id,
+    name: id,
+    worldPosition: position,
+    radius,
+  });
+
+  const SUN = new Vector3(0, 0, 0);
+  const EARTH_RADIUS = 6371;
+  /**
+   * Начало 2026 года и то же тело через 223 суток: оба положения на орбите,
+   * между ними 281 млн км - ровно тот скачок, что мерился в репродукции.
+   */
+  const earthOn = (days: number) =>
+    new Vector3(Math.cos((days / 365.25) * 2 * Math.PI), Math.sin((days / 365.25) * 2 * Math.PI), 0)
+      .multiplyScalar(AU);
+  const EARTH_BEFORE = earthOn(0);
+  const EARTH_AFTER = earthOn(223);
+  /** Камера в 3.4 радиуса от Солнца - вид «Солнце» из репродукции. */
+  const atSun = () => new Vector3(0, 0, 3.4 * 696000);
+  const ARRIVAL = { direction: new Vector3(0, 1, 0), distance: EARTH_RADIUS * 3.4 };
+
+  const flightAt = (position: Vector3) => {
+    const flight = new FlightControls(listeners as unknown as HTMLElement);
+    flight.worldPosition.copy(position);
+    return flight;
+  };
+
+  it('нулевой кадр после перестановки тела оставляет камеру на месте', () => {
+    const earth = body('earth', EARTH_BEFORE.clone(), EARTH_RADIUS);
+    const from = atSun();
+    const travel = new TravelController();
+    const flight = flightAt(from);
+
+    travel.start(earth, flight.worldPosition, SUN, ARRIVAL);
+    // Так и происходит в кадре: дата уже новая, а орбиты ещё не пересчитаны.
+    earth.worldPosition.copy(EARTH_AFTER);
+    travel.update(0, flight, SUN);
+
+    // Скачок был бы виден как вспышка на полэкрана; здесь - меньше километра.
+    expect(flight.worldPosition.distanceTo(from)).toBeLessThan(1);
+  });
+
+  it('перелёт после смены даты приходит в точку прибытия у нового положения тела', () => {
+    const earth = body('earth', EARTH_BEFORE.clone(), EARTH_RADIUS);
+    const travel = new TravelController();
+    const flight = flightAt(atSun());
+
+    travel.start(earth, flight.worldPosition, SUN, ARRIVAL);
+    earth.worldPosition.copy(EARTH_AFTER);
+    for (let frame = 0; travel.isActive && frame < 1000; frame += 1) travel.update(1 / 60, flight, SUN);
+
+    const arrival = earth.worldPosition.clone().addScaledVector(ARRIVAL.direction, ARRIVAL.distance);
+    expect(travel.isActive).toBe(false);
+    expect(flight.worldPosition.distanceTo(arrival)).toBeLessThan(1);
+  });
+
+  it('без смены даты расстояние до цели убывает весь перелёт', () => {
+    const earth = body('earth', EARTH_BEFORE.clone(), EARTH_RADIUS);
+    const travel = new TravelController();
+    const flight = flightAt(atSun());
+
+    travel.start(earth, flight.worldPosition, SUN, ARRIVAL);
+
+    let before = earth.worldPosition.distanceTo(flight.worldPosition);
+    let frame = 0;
+    while (travel.isActive && frame < 1000) {
+      travel.update(1 / 60, flight, SUN);
+      const now = earth.worldPosition.distanceTo(flight.worldPosition);
+      // Логарифмическая интерполяция обязана идти в одну сторону: путь то
+      // вперёд, то назад выглядел бы как дёрганье на фоне общего сближения.
+      expect(now, `кадр ${frame}`).toBeLessThanOrEqual(before * 1.000000001);
+      before = now;
+      frame += 1;
+    }
+
+    expect(travel.isActive).toBe(false);
+    expect(before).toBeCloseTo(ARRIVAL.distance, 0);
   });
 });

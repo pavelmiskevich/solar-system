@@ -605,8 +605,9 @@ function showView(bodyId: string, state: SceneState & { view: BodyView }): boole
   if (state.timeScale !== undefined) clock.timeScale = state.timeScale;
   clock.paused = state.paused ?? false;
 
-  // Тела передвинулись на новую дату только со следующим кадром, а точка
-  // прибытия задана направлением и расстоянием - им это безразлично.
+  // Тела переедут на новую дату только со следующим кадром. Ни точке прибытия,
+  // ни началу перелёта это не вредит: и то и другое перелёт отсчитывает от
+  // положения цели в своём кадре, а не от замера, снятого здесь (#226).
   frame.release();
   orbit.release();
   aim.release();
