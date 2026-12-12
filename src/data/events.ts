@@ -1,3 +1,4 @@
+import { EARLIEST_JD, LATEST_JD } from '../core/clock';
 import { RAD, dateFromJulianDay } from '../core/units';
 import type { BodyView, FreeView, SceneState } from '../core/sceneState';
 import { strings } from '../i18n';
@@ -460,8 +461,22 @@ export async function upcomingEventsInBackground(
   return (await searchEvents(from, to)).map(describeEvent);
 }
 
+/**
+ * Окно поиска вокруг даты: с запасом назад на идущие сейчас события и вперёд
+ * на `years` лет.
+ *
+ * Край окна не выходит за границы диапазона дат: строка списка - это ещё и
+ * предложение поставить сцену на её дату, а `clock.jd` за пределом зажимает
+ * число. Строка за краем поэтому обещает невозможное - камера летит на событие,
+ * часы остаются на прежней дате, и список начинает показывать не то, что видно.
+ * У краев окно короче обычного, и это единственное место, где поиск отвечает
+ * «ничего не найдено» до истечения пяти лет.
+ */
 function searchWindow(fromJd: number, years: number): [number, number] {
-  return [fromJd - ONGOING_DAYS, fromJd + DAYS_PER_YEAR * years];
+  return [
+    Math.max(EARLIEST_JD, fromJd - ONGOING_DAYS),
+    Math.min(LATEST_JD, fromJd + DAYS_PER_YEAR * years),
+  ];
 }
 
 /**
