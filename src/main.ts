@@ -1,4 +1,4 @@
-import { Euler, Quaternion, Vector3 } from 'three';
+import { Vector3 } from 'three';
 
 import { FlightControls } from './camera/flight';
 import { framingPosition } from './camera/framing';
@@ -9,13 +9,11 @@ import { AdaptiveQuality } from './core/quality';
 import { Viewport } from './core/renderer';
 import { fittingWidth } from './core/inscription';
 import { decodeSceneState, encodeSceneState } from './core/sceneState';
-import type { BodyView, SceneState } from './core/sceneState';
 import { AU, DEG, dateFromJulianDay } from './core/units';
-import { SCENARIOS, scenarioById } from './data/scenarios';
+import { SCENARIOS } from './data/scenarios';
 import { EVENT_WINDOW_YEARS, coveredUntil, upcomingEventsInBackground } from './data/events';
 import {
   GREETING_TIME_SCALE,
-  greetingAddressJd,
   greetingById,
   greetingLayout,
   greetingView,
@@ -37,6 +35,7 @@ import { SIZE_PRESETS, SolarSystem } from './scene/system';
 import { ReferenceFrame } from './camera/frame';
 import { OrbitControls } from './camera/orbit';
 import { TravelController } from './camera/travel';
+import { ViewPresenter, type ActiveGreeting } from './camera/viewPresenter';
 import { AimLock } from './camera/aimLock';
 import { TourController } from './camera/tour';
 import { BodyCard, type CardSource } from './ui/bodyCard';
@@ -371,115 +370,36 @@ function toggleAimLock(id: string | null): void {
 }
 
 /**
- * Куда смотрит сцена прямо сейчас - в том виде, в каком это пишется в адрес.
+ * Показ видов: готового вида, события из списка, поздравления и ссылки.
  *
- * Пока камера привязана к телу, вид описывается телом, расстоянием в его
- * радиусах и двумя углами: такая запись переживает смену даты, потому что
- * тело к тому времени уедет по орбите, а вид останется прежним. В свободном
- * полёте привязки нет, и остаётся записать мировые координаты и направление
- * взгляда. Посреди перелёта вид тоже свободный: орбитальный режим ещё не
- * включён, и врать про привязку было бы хуже, чем записать честную точку.
+ * Сама логика живёт в `camera/viewPresenter` - там она проверяется юнит-тестами
+ * без страницы, а здесь остаётся то, чего касается разметка: список тел,
+ * подсветка окон, экскурсия, плашка поздравления и экспозиция. Всё это
+ * передаётся внутрь как отклик на показанный вид.
  */
-function readSceneState(): SceneState {
-  const state: SceneState = {
-    // Пока открыто поздравление, дата не уходит из суток его раскладки: по
-    // ссылке, снятой после полуночи UT, надпись встаёт туда же, куда смотрит
-    // камера из ссылки.
-    jd: activeGreeting ? greetingAddressJd(activeGreeting.layoutJd, clock.jd) : clock.jd,
-    timeScale: clock.timeScale,
-    paused: clock.paused,
-    language: language(),
-  };
-  if (activeGreeting) state.greeting = activeGreeting.id;
-
-  const held = frame.targetId ? findTarget(frame.targetId) : undefined;
-
-  if (held && orbit.isActive && !travel.isActive) {
-    state.view = {
-      kind: 'body',
-      body: held.id,
-      // Радиусы видимые, а не настоящие: множитель размеров меняет и то, и
-      // другое, но сохранить надо картинку - насколько крупным тело в кадре.
-      radii: orbit.radius / Math.max(held.radius, 1e-6),
-      azimuth: orbit.azimuthAngle / DEG,
-      elevation: orbit.elevationAngle / DEG,
-    };
-
-    return state;
-  }
-
-  cameraEuler.setFromQuaternion(flight.quaternion, 'YXZ');
-  state.view = {
-    kind: 'free',
-    position: [flight.worldPosition.x, flight.worldPosition.y, flight.worldPosition.z],
-    yaw: cameraEuler.y / DEG,
-    pitch: cameraEuler.x / DEG,
-  };
-
-  return state;
-}
-
-/**
- * Поставить сцену в состояние из ссылки - сразу, без перелёта.
- *
- * Перелёт здесь был бы кино вместо обещанного кадра: человек открыл ссылку
- * «смотри, вот затмение», а ему семь секунд показывают дорогу к нему.
- */
-function applySceneState(state: SceneState): void {
-  const { view } = state;
-  if (!view) return;
-
-  if (view.kind === 'body') {
-    const target = findTarget(view.body);
-    if (!target) return;
-
-    const distance = view.radii * Math.max(target.radius, 1e-6);
-
-    directionFromAngles(view.azimuth, view.elevation, scratchOffset)
-      .multiplyScalar(distance)
-      .add(target.worldPosition);
-
-    flight.placeLookingAt(scratchOffset, target.worldPosition);
-    frame.lockTo(target);
-    aim.release();
-    orbit.engage(flight.worldPosition, target.worldPosition);
-    bodyList.setActive(target.id);
-    exposure.reset(flight.worldPosition.length());
-
-    return;
-  }
-
-  scratchPosition.set(view.position[0], view.position[1], view.position[2]);
-  cameraEuler.set(view.pitch * DEG, view.yaw * DEG, 0, 'YXZ');
-  cameraOrientation.setFromEuler(cameraEuler);
-
-  // Точка взгляда вместо углов: камера умеет вставать «отсюда - туда», и
-  // заводить ради ссылки второй способ её ставить незачем. Миллион километров
-  // вперёд - достаточно далеко, чтобы направление не зависело от этой длины.
-  scratchOffset
-    .set(0, 0, -1)
-    .applyQuaternion(cameraOrientation)
-    .multiplyScalar(1e6)
-    .add(scratchPosition);
-
-  flight.placeLookingAt(scratchPosition, scratchOffset);
-  exposure.reset(flight.worldPosition.length());
-}
-
-/**
- * Направление от тела по азимуту и возвышению.
- *
- * Соглашение то же, по которому орбитальный режим раскладывает смещение
- * камеры на углы: азимут отсчитывается от оси z, возвышение - от плоскости.
- * Общая функция затем, чтобы ссылка и готовые виды не разошлись в трактовке
- * одних и тех же двух чисел.
- */
-function directionFromAngles(azimuth: number, elevation: number, out: Vector3): Vector3 {
-  const az = azimuth * DEG;
-  const el = elevation * DEG;
-
-  return out.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
-}
+const views = new ViewPresenter({
+  clock,
+  flight,
+  travel,
+  frame,
+  orbit,
+  aim,
+  sunPosition: sun.worldPosition,
+  findTarget,
+  stopTour: () => tour.cancel(),
+  // Вид выбран человеком, поэтому поздравление уходит вместе с экскурсией.
+  dismissGreeting: () => dismissGreeting(),
+  // Спрашивается в момент показа, а не один раз здесь: плашка то открывается,
+  // то закрывается, и модуль должен видеть, открыта ли она сейчас.
+  activeGreeting: () => activeGreeting,
+  selection: {
+    setBody: (id) => bodyList.setActive(id),
+    setScenario: (id) => scenarioList.setActive(id),
+    setEvent: (id) => eventList.setActive(id),
+    hideHint: () => hintElement?.classList.add('hidden'),
+  },
+  resetExposure: (distance) => exposure.reset(distance),
+});
 
 /**
  * Поздравление на экране: пока плашка открыта, его имя живёт в адресе.
@@ -487,7 +407,7 @@ function directionFromAngles(azimuth: number, elevation: number, out: Vector3): 
  * Рядом - момент, на который разложена надпись: место считается по его
  * суткам UT, и дату в адресе держат в этих сутках.
  */
-let activeGreeting: { id: string; layoutJd: number } | null = null;
+let activeGreeting: ActiveGreeting | null = null;
 let greetingCard: GreetingCard | null = null;
 
 function dismissGreeting(): void {
@@ -525,107 +445,13 @@ function openGreeting(id: string, fromLink: { view: boolean; timeScale: boolean 
   });
 
   if (!fromLink.timeScale) clock.timeScale = GREETING_TIME_SCALE;
-  if (!fromLink.view) showFreeView({ view: greetingView(layout.placement.centre, clock.jd), paused: clock.paused });
-}
-
-/**
- * Показать готовый вид.
- *
- * Дата и скорость времени ставятся рывком, а камера летит: анимировать
- * календарь нечем, да и незачем - «Кольца Сатурна с ребра» без нужной даты
- * просто не кольца с ребра. Точка прибытия у вида своя: обычный перелёт
- * встаёт в 3.4 радиуса с освещённой стороны, и этим углом ребра колец не
- * покажешь.
- */
-function showScenario(id: string): void {
-  dismissGreeting();
-  const scenario = scenarioById(id);
-  if (!scenario) return;
-
-  // Вид выбирает зритель - как и тело, см. travelTo.
-  tour.cancel();
-  if (!showView(scenario.body, scenario.state)) return;
-  scenarioList.setActive(id);
-  eventList.setActive(null);
-}
-
-/**
- * Показать событие из списка ближайших.
- *
- * Отличий от готового вида нет вовсе - и это не совпадение: событие тоже
- * описано датой, телом и двумя углами. Разница только в том, откуда взялись
- * числа: у вида они записаны в коде, у события посчитаны по эфемеридам.
- */
-function showEvent(row: EventRow): void {
-  dismissGreeting();
-  // Событие выбирает зритель - как и тело, см. travelTo.
-  tour.cancel();
-  if (row.state.view.kind === 'free') {
-    showFreeView(row.state);
-  } else if (!showView(row.body, { ...row.state, view: row.state.view })) {
-    return;
+  if (!fromLink.view) {
+    views.showFreeView({
+      view: greetingView(layout.placement.centre, clock.jd),
+      paused: clock.paused,
+    });
   }
-
-  scenarioList.setActive(null);
-  eventList.setActive(row.id);
 }
-
-/**
- * Показать событие, у которого нет тела-цели.
- *
- * Такой один - парад планет: смотреть на него надо с Земли наружу, и лететь
- * при этом некуда. Камера просто встаёт в точку и разворачивается, тем же
- * способом, каким сцена восстанавливается по ссылке.
- */
-function showFreeView(state: SceneState): void {
-  if (state.jd !== undefined) clock.jd = state.jd;
-  if (state.timeScale !== undefined) clock.timeScale = state.timeScale;
-  clock.paused = state.paused ?? false;
-
-  travel.cancel();
-  frame.release();
-  orbit.release();
-  aim.release();
-  applySceneState(state);
-
-  bodyList.setActive(null);
-  hintElement?.classList.add('hidden');
-}
-
-/**
- * Поставить дату и увести камеру к телу под нужным углом.
- *
- * @returns удалось ли: тела с таким именем в сцене может и не быть
- */
-function showView(bodyId: string, state: SceneState & { view: BodyView }): boolean {
-  const target = findTarget(bodyId);
-  if (!target) return false;
-
-  if (state.jd !== undefined) clock.jd = state.jd;
-  if (state.timeScale !== undefined) clock.timeScale = state.timeScale;
-  clock.paused = state.paused ?? false;
-
-  // Тела переедут на новую дату только со следующим кадром. Ни точке прибытия,
-  // ни началу перелёта это не вредит: и то и другое перелёт отсчитывает от
-  // положения цели в своём кадре, а не от замера, снятого здесь (#226).
-  frame.release();
-  orbit.release();
-  aim.release();
-  travel.start(target, flight.worldPosition, sun.worldPosition, {
-    direction: directionFromAngles(state.view.azimuth, state.view.elevation, scratchOffset),
-    distance: state.view.radii * Math.max(target.radius, 1e-6),
-  });
-
-  bodyList.setActive(target.id);
-  hintElement?.classList.add('hidden');
-  return true;
-}
-
-/** Рабочие объекты для чтения и применения вида - чтобы не сорить в кадровом цикле. */
-const cameraEuler = new Euler();
-const cameraOrientation = new Quaternion();
-const scratchOffset = new Vector3();
-const scratchPosition = new Vector3();
 
 /**
  * Адрес переписывается на месте, а не добавляется в историю.
@@ -643,7 +469,7 @@ function updateAddress(dt: number): void {
   if (urlAge < URL_UPDATE_PERIOD) return;
   urlAge = 0;
 
-  const search = encodeSceneState(readSceneState());
+  const search = encodeSceneState(views.read());
   if (search === urlSearch) return;
 
   urlSearch = search;
@@ -679,7 +505,7 @@ const bodyList = new BodyList(
  * Карточка тела живёт в той же колонке, что и список, и показывает то тело,
  * к которому летим или рядом с которым стоим.
  */
-const bodyCard = new BodyCard(bodyList.column, showScenario);
+const bodyCard = new BodyCard(bodyList.column, (id) => views.showScenario(id));
 
 function cardSourceFor(id: string | null): CardSource | null {
   const target = id ? findTarget(id) : undefined;
@@ -801,7 +627,12 @@ function loadEvents(): Promise<readonly EventRow[]> {
   return eventSearch;
 }
 
-const eventList: EventList = new EventList(bodyList.column, loadEvents, showEvent, () => clock.jd);
+const eventList: EventList = new EventList(
+  bodyList.column,
+  loadEvents,
+  (row) => views.showEvent(row),
+  () => clock.jd,
+);
 
 /**
  * Список событий устарел, если дата сцены вышла за окно, по которому он
@@ -827,8 +658,11 @@ function refreshEventsIfOutOfWindow(): void {
 
 // Готовые виды стоят первыми в колонке: человеку, открывшему сцену впервые,
 // нужен не список тел, а ответ на вопрос «куда тут смотреть».
-const scenarioList = new ScenarioList(bodyList.column, SCENARIOS, showScenario, () =>
-  eventList.setOpen(false),
+const scenarioList = new ScenarioList(
+  bodyList.column,
+  SCENARIOS,
+  (id) => views.showScenario(id),
+  () => eventList.setOpen(false),
 );
 
 // Открытие одной панели закрывает другую: обе стоят над кнопками колонки и
@@ -1144,7 +978,7 @@ const loop = new RenderLoop((dt, elapsed, frameSeconds) => {
 
 // Вид из ссылки ставится последним и до первого кадра: тела уже расставлены
 // на её дату, панели созданы, список тел готов принять выбранное тело.
-applySceneState(initialState);
+views.apply(initialState);
 if (initialState.greeting) {
   help.setOpen(false);
   openGreeting(initialState.greeting, {
