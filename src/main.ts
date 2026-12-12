@@ -956,7 +956,9 @@ function applyQuality(): void {
 }
 
 const loop = new RenderLoop((dt, elapsed, frameSeconds) => {
-  clock.advance(dt);
+  // Время сцены передвигает сам цикл: он стоит аргументом после колбэка. Здесь
+  // лежат оба времени кадра, и шаг анимации вместо засчитанного времени стоил
+  // бы часам трети минут на слабой машине (#229).
   system.update(clock.jd);
 
   // Камера идёт вместе с телом, к которому привязана. Это делается сразу после
@@ -1137,7 +1139,7 @@ const loop = new RenderLoop((dt, elapsed, frameSeconds) => {
     aim: aimTargetName(),
     sizeExaggeration: system.getSizeExaggeration(),
   });
-});
+}, clock);
 
 // Вид из ссылки ставится последним и до первого кадра: тела уже расставлены
 // на её дату, панели созданы, список тел готов принять выбранное тело.
