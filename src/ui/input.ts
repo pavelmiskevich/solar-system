@@ -116,6 +116,10 @@ export function bindSceneInput(options: SceneInputOptions): void {
 function bindKeyboard(options: SceneInputOptions): void {
   const { clock, travel, tour, labels, bodyList, help, support, orbit, flight } = options;
 
+  // Нашло ли текущее нажатие Esc открытый диалог. Решает первое событие жеста,
+  // автоповтор того же нажатия носит это решение дальше (см. ниже).
+  let escFoundDialog = false;
+
   window.addEventListener('keydown', (event) => {
     const field = focusedField(event.target);
     if (!belongsToScene({ ...pressOf(event), field })) return;
@@ -145,7 +149,14 @@ function bindKeyboard(options: SceneInputOptions): void {
       // камеру в том же режиме, что и кнопка закрытия этого диалога, - а кнопка
       // орбитальный режим не снимает. Иначе одна и та же справка, закрытая
       // клавишей и кнопкой, давала бы разные режимы камеры (#231).
-      const closesDialog = event.code === 'Escape' && (help.isOpen || support.isOpen);
+      // Решение берётся из состояния, а к автоповтору диалог уже закрыт: повтор
+      // того же удержания снял бы орбитальный режим, хотя человек рули заново
+      // не трогал (#253). Потому первое событие нажатия запоминает, застал ли
+      // Esc диалог открытым, и автоповтор носит это решение, а не решает сам.
+      if (event.code === 'Escape' && !event.repeat) {
+        escFoundDialog = help.isOpen || support.isOpen;
+      }
+      const closesDialog = event.code === 'Escape' && escFoundDialog;
       if (!closesDialog) orbit.release();
     }
 
