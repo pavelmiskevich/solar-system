@@ -145,6 +145,49 @@ describe('ближайшие события', () => {
 });
 
 /**
+ * Тени быстрых спутников в начале поиска (#259).
+ *
+ * На двух началах окна, разнесённых на десять минут, список показывал разное
+ * ближайшее затмение: часовое уточнение момента съезжало с истинного, и в
+ * одном случае тень Фобоса 12 марта 2026 года пропадала вовсе, уступая место
+ * 16 марта, в другом - стояла на десять минут позже. Первая строка у обоих
+ * начал обязана быть одним и тем же событием.
+ */
+describe('тень Фобоса в начале поиска', () => {
+  const starts = ['2026-03-12T00:00:00Z', '2026-03-12T00:10:00Z'];
+  const shownAt = (start: string) => {
+    const from = jd(start);
+    return visibleRows(upcomingEvents(from), from);
+  };
+  const byKey = (rows: ReturnType<typeof shownAt>, key: string) =>
+    rows.find((row) => row.key === key);
+
+  it('штатное пятилетнее окно даёт одну и ту же тень 12 марта около 04:17', () => {
+    const shadows = starts.map((start) => byKey(shownAt(start), 'satellite-shadow-phobos-mars'));
+
+    for (const [i, shadow] of shadows.entries()) {
+      expect(shadow, starts[i]).toBeDefined();
+      // По координатам модели ось тени проходит через диск Марса в 04:17 UTC.
+      expect(shadow!.date.toISOString().slice(0, 13), starts[i]).toBe('2026-03-12T04');
+    }
+    // И строка одна и та же: та же тень, а не соседняя через оборот.
+    expect(shadows[0]!.id).toBe(shadows[1]!.id);
+  }, 60_000);
+
+  it('затмение самого Фобоса в тени Марса - тоже одно и то же при обоих началах', () => {
+    const eclipses = starts.map((start) =>
+      byKey(shownAt(start), 'satellite-eclipse-mars-phobos'),
+    );
+
+    for (const [i, eclipse] of eclipses.entries()) {
+      expect(eclipse, starts[i]).toBeDefined();
+      expect(eclipse!.date.toISOString().slice(0, 13), starts[i]).toBe('2026-03-12T00');
+    }
+    expect(Math.abs(eclipses[0]!.jd - eclipses[1]!.jd) * 24 * 60).toBeLessThan(2);
+  }, 60_000);
+});
+
+/**
  * Окно поиска в границах диапазона дат.
  *
  * Строка списка - это ещё и предложение поставить сцену на её дату, а дата
