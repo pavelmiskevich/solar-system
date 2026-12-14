@@ -445,6 +445,10 @@ export const EN: Dictionary = {
       name: "Io's shadow on Jupiter",
       hint: 'A black spot on the clouds: for anyone beneath it, the Sun is completely hidden',
     },
+    'io-eclipse-from-jupiter': {
+      name: 'Eclipse from Jupiter',
+      hint: "Stand on the clouds where Io's shadow crossed and look up: Io covers the Sun",
+    },
     'inner-system': {
       name: 'The inner system from above',
       hint: 'The four rocky planets and their orbits, seen from high above the ecliptic',

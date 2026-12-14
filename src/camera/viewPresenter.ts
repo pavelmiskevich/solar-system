@@ -200,7 +200,14 @@ export class ViewPresenter {
 
     // Готовый вид выбирает зритель - как тело и событие: экскурсия на этом кончается.
     this.deps.stopTour();
-    if (!this.showView(scenario.body, scenario.state)) return;
+    // Вид с поверхности не имеет тела-цели: перелёта нет, камера встаёт прямо в
+    // точку под осью тени тем же способом, каким сцена восстанавливается по
+    // ссылке, - иначе перелёт нацелил бы её на центр планеты, а не на Солнце.
+    if (scenario.state.view.kind === 'free') {
+      this.showFreeView(scenario.state);
+    } else if (!this.showView(scenario.body, { ...scenario.state, view: scenario.state.view })) {
+      return;
+    }
     this.deps.selection.setScenario(id);
     this.deps.selection.setEvent(null);
   }

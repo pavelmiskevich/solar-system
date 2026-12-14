@@ -245,6 +245,7 @@ describe('показ видов', () => {
     const scenario = scenarioById('saturn-rings-edge');
     if (!scenario) throw new Error('вид «Кольца Сатурна с ребра» пропал из списка');
     const view = scenario.state.view;
+    if (view.kind !== 'body') throw new Error('вид колец обязан быть привязан к телу');
 
     h.views.showScenario('saturn-rings-edge');
     for (let frame = 0; h.travel.isActive && frame < 60 * 12; frame++) {
@@ -429,7 +430,14 @@ describe('показ видов', () => {
     for (const scenario of SCENARIOS) {
       h.addBody(scenario.body, new Vector3(5e8, 0, 0), 5e4);
       h.views.showScenario(scenario.id);
-      expect(h.travel.targetId).toBe(scenario.body);
+      // Вид с поверхности никуда не летит: наблюдатель стоит на самой планете,
+      // камера ставится в точку под осью тени напрямую, как по ссылке.
+      if (scenario.state.view.kind === 'free') {
+        expect(h.travel.targetId, scenario.id).toBeNull();
+        expect(h.clock.jd, scenario.id).toBeCloseTo(scenario.state.jd!, 6);
+      } else {
+        expect(h.travel.targetId, scenario.id).toBe(scenario.body);
+      }
       expect(h.marks).toContain(`scenario:${scenario.id}`);
     }
   });
