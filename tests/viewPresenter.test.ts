@@ -268,6 +268,51 @@ describe('показ видов', () => {
     expect(h.flight.worldPosition.distanceTo(arrival)).toBeLessThan(1);
   });
 
+  it('смена масштаба в пути не уводит готовый вид под поверхность (#251)', () => {
+    const h = harness();
+    const earth = h.addBody('earth', new Vector3(1.496e8, 0, 0), 6371);
+    h.flight.placeLookingAt(new Vector3(0, 0, -2e8), new Vector3(0, 0, 0));
+    const scenario = scenarioById('solar-eclipse');
+    if (!scenario) throw new Error('вид «Солнечное затмение» пропал из списка');
+    const view = scenario.state.view;
+
+    h.views.showScenario('solar-eclipse');
+    for (let frame = 0; frame < 30 && h.travel.isActive; frame++) {
+      h.travel.update(1 / 60, h.flight, h.sunPosition);
+    }
+    // Зритель нажимает M в начале перелёта: видимый радиус Земли ×10, как это
+    // делает сцена при смене множителя размеров.
+    (earth as { radius: number }).radius = 63710;
+    for (let frame = 0; h.travel.isActive && frame < 60 * 12; frame++) {
+      h.travel.update(1 / 60, h.flight, h.sunPosition);
+    }
+
+    // Момент прибытия: дистанция вида в новых радиусах, а не 0,3 от них.
+    const distance = earth.worldPosition.distanceTo(h.flight.worldPosition);
+    expect(distance / (view.radii * 63710)).toBeCloseTo(1, 6);
+
+    // Заданные углы держатся: направление считается здесь заново, по
+    // определению азимута и возвышения, а не функцией модуля.
+    const az = view.azimuth * DEG;
+    const el = view.elevation * DEG;
+    const direction = new Vector3(
+      Math.sin(az) * Math.cos(el),
+      Math.sin(el),
+      Math.cos(az) * Math.cos(el),
+    );
+    const arrived = h.flight.worldPosition.clone().sub(earth.worldPosition).normalize();
+    expect(arrived.angleTo(direction)).toBeLessThan(1e-6);
+
+    // После стабилизации, как main.ts делает по прибытии: орбитальный режим
+    // берёт камеру на своих трёх радиусах и с места не сдвигает.
+    h.orbit.engage(h.flight.worldPosition, earth.worldPosition);
+    for (let frame = 0; frame < 120; frame++) {
+      h.orbit.update(1 / 60, earth.worldPosition, earth.radius, h.flight.worldPosition);
+    }
+    const settled = earth.worldPosition.distanceTo(h.flight.worldPosition);
+    expect(settled / (view.radii * 63710)).toBeCloseTo(1, 3);
+  });
+
   it('вид - выбор зрителя: экскурсия отменяется до перелёта, поздравление закрывается', () => {
     const h = harness({ id: 'newyear', layoutJd: 2460000.5 });
     h.addBody('saturn', new Vector3(1.4e9, 2e7, -3e8), 60000);
