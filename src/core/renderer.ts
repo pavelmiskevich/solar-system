@@ -63,6 +63,9 @@ export interface ViewportOptions {
   fov?: number;
 }
 
+/** Поле зрения по умолчанию, градусы: его меняют варп-перелёт и кадр группы. */
+export const DEFAULT_FOV = 55;
+
 export class Viewport {
   readonly renderer: WebGLRenderer;
   readonly scene = new Scene();
@@ -84,7 +87,7 @@ export class Viewport {
   /** Запрос на нынешнюю плотность экрана: сработает, когда она сменится. */
   private densityQuery: MediaQueryList | null = null;
 
-  constructor({ container, fov = 55 }: ViewportOptions) {
+  constructor({ container, fov = DEFAULT_FOV }: ViewportOptions) {
     this.baseFov = fov;
 
     this.renderer = new WebGLRenderer({
