@@ -456,17 +456,48 @@ export function solarEclipses(from: number, to: number): AstronomicalEvent[] {
 }
 
 /**
+ * Точка земной поверхности ровно под осью тени: первое пересечение луча
+ * «Солнце → Луна» с земной сферой со стороны Солнца. Координаты - от центра
+ * Земли. До Луны отсюда на радиус Земли ближе, чем от центра, - на пограничных
+ * затмениях именно это решает, увидит наблюдатель кольцо или полное
+ * перекрытие.
+ */
+function shadowAxisSurfacePoint(toSun: Vec, toMoon: Vec, radius: number): Vec {
+  const dir = sub(toMoon, toSun);
+  const u = scaled(dir, 1 / length(dir));
+
+  // |toSun + t·u| = radius: |u| = 1, остаётся t² + 2bt + c = 0. Берём меньший
+  // корень - вход в сферу со стороны Солнца. У центрального затмения
+  // дискриминант положителен: ось уже прошла ближе радиуса к центру Земли.
+  const b = dot(toSun, u);
+  const c = dot(toSun, toSun) - radius * radius;
+  const t = -b - Math.sqrt(Math.max(b * b - c, 0));
+
+  return { x: toSun.x + u.x * t, y: toSun.y + u.y * t, z: toSun.z + u.z * t };
+}
+
+/**
  * Полное затмение или кольцеобразное, решается одним сравнением: видимый
  * радиус Луны больше солнечного или меньше. У Луны на эллиптической орбите
  * бывает и так и так, и в этом вся разница между двумя родами затмений.
+ *
+ * Считается от наблюдателя на освещённой стороне, ровно под осью тени, а не
+ * из центра Земли: тот же центр на радиус Земли дальше от Луны, и у
+ * пограничных затмений - как 14 ноября 2031 года (ишью #260) - из центра Луна
+ * едва мельче Солнца, а наблюдатель видит полное перекрытие. Шейдер затемняет
+ * поверхность с той же точки, и список не должен с ним спорить. Если род
+ * менялся бы вдоль полосы, событие подписывается тем, что видит наблюдатель
+ * под осью в момент наибольшей фазы.
  */
 function solarPhase(jd: number, distance: number, earthRadius: number): EclipsePhase {
   if (distance >= earthRadius) return 'partial';
 
   const toMoon = geocentric(MOON.id, jd);
   const toSun = geocentric(SUN.id, jd);
-  const moonAngular = (bodyById(MOON.id)?.radius ?? 0) / length(toMoon);
-  const sunAngular = SUN_RADIUS / length(toSun);
+  const observer = shadowAxisSurfacePoint(toSun, toMoon, earthRadius);
+
+  const moonAngular = (bodyById(MOON.id)?.radius ?? 0) / length(sub(toMoon, observer));
+  const sunAngular = SUN_RADIUS / length(sub(toSun, observer));
 
   return moonAngular >= sunAngular ? 'total' : 'annular';
 }
