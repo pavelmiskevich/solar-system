@@ -15,6 +15,7 @@ import { DEG, JD_J2000, OBLIQUITY_J2000 } from '../core/units';
  */
 
 const poleEquatorial = new Vector3();
+const poleEcliptic = new Vector3();
 const nodeEquatorial = new Vector3();
 const poleWorld = new Vector3();
 const primeMeridianWorld = new Vector3();
@@ -29,6 +30,10 @@ const basis = new Matrix4();
  * нулевым меридианом. Отсчёт нулевого меридиана ведётся от восходящего узла
  * экватора тела на экваторе ICRF, как это определено в отчёте МАС.
  *
+ * Полюс берётся мгновенный: у тела с кассиниевой прецессией он за века бежит
+ * конусом, и справочные прямое восхождение с склонением описывают его только в
+ * свою эпоху, см. `spinAt`.
+ *
  * @param out кватернион, куда записать результат
  */
 export function orientationAt(
@@ -37,16 +42,11 @@ export function orientationAt(
   out = new Quaternion(),
 ): Quaternion {
   const days = jd - JD_J2000;
-  const alpha = elements.poleRa * DEG;
-  const delta = elements.poleDec * DEG;
-  const W = (elements.primeMeridian + elements.rotationRate * days) * DEG;
 
-  // Северный полюс в экваториальных координатах.
-  poleEquatorial.set(
-    Math.cos(delta) * Math.cos(alpha),
-    Math.cos(delta) * Math.sin(alpha),
-    Math.sin(delta),
-  );
+  // Северный полюс в экваториальных координатах, от него - узел и меридиан.
+  spinAt(elements, days);
+  const alpha = Math.atan2(poleEquatorial.y, poleEquatorial.x);
+  const W = meridianAt(elements, days);
 
   // Восходящий узел экватора тела: направление α₀ + 90° в экваториальной плоскости.
   nodeEquatorial.set(-Math.sin(alpha), Math.cos(alpha), 0);
@@ -183,21 +183,82 @@ export function axialTilt(elements: RotationElements, orbit?: OrbitalElements): 
  * и берутся справочные 177° у Венеры и 98° у Урана - они больше прямого угла
  * ровно потому, что тела вращаются «не в ту сторону».
  *
+ * Ось берётся справочная, на эпоху J2000. У тела с кассиниевой прецессией от
+ * этого наклон не меняется: он и есть тот постоянный угол, под которым ось
+ * бежит конусом, - 1.54° у Луны.
+ *
  * @param reference единичный вектор в координатах сцены, например нормаль к
  *   орбите спутника вокруг его планеты
  */
 export function tiltFrom(elements: RotationElements, reference: Vector3): number {
-  const alpha = elements.poleRa * DEG;
-  const delta = elements.poleDec * DEG;
-  poleEquatorial.set(
-    Math.cos(delta) * Math.cos(alpha),
-    Math.cos(delta) * Math.sin(alpha),
-    Math.sin(delta),
-  );
+  spinAt(elements, 0);
   equatorialToWorld(poleEquatorial, poleWorld).normalize();
   if (elements.rotationRate < 0) poleWorld.negate();
 
   return Math.acos(clampUnit(poleWorld.dot(reference))) / DEG;
+}
+
+/**
+ * Направление оси в экваториальных координатах на заданный момент от J2000.
+ *
+ * Тело без прецессии держит ось там, где её поставили справочные прямое
+ * восхождение и склонение. Тело с кассиниевой прецессией держит наклон к
+ * эклиптике, а не точку на небесной сфере: ось описывает вокруг нормали
+ * эклиптики конус, и её узел бежит вслед за узлом орбиты. У Луны оборот
+ * занимает 18.6 года, и постоянный полюс - это всего одна точка того конуса,
+ * где ось была в эпоху J2000; через четыре с половиной года она на диаметр
+ * конуса, на 3.1°, по другую его сторону.
+ */
+function spinAt(elements: RotationElements, days: number): void {
+  const { cassini } = elements;
+  if (!cassini) {
+    const alpha = elements.poleRa * DEG;
+    const delta = elements.poleDec * DEG;
+    poleEquatorial.set(
+      Math.cos(delta) * Math.cos(alpha),
+      Math.cos(delta) * Math.sin(alpha),
+      Math.sin(delta),
+    );
+    return;
+  }
+
+  // Ось, отклонённая от нормали эклиптики на tiltDeg в сторону узла.
+  const tilt = cassini.tiltDeg * DEG;
+  const node = (cassini.nodeDeg + cassini.nodeRate * days) * DEG;
+  poleEcliptic.set(
+    -Math.sin(tilt) * Math.sin(node),
+    Math.sin(tilt) * Math.cos(node),
+    Math.cos(tilt),
+  );
+  equatorialFromEcliptic(poleEcliptic, poleEquatorial);
+}
+
+/**
+ * Долгота нулевого меридиана, радианы.
+ *
+ * У тела с кассиниевой прецессией к равномерному вращению добавляется главный
+ * член либрации: из-за вытянутости орбиты Луна то убегает вперёд, то отстаёт,
+ * и ближняя к Земле точка смещается с меридиана на 3.6°. Аргумент у него тот
+ * же, что у узла.
+ */
+function meridianAt(elements: RotationElements, days: number): number {
+  const { cassini, primeMeridian, rotationRate } = elements;
+  const w = primeMeridian + rotationRate * days;
+  if (!cassini) return w * DEG;
+  const node = (cassini.nodeDeg + cassini.nodeRate * days) * DEG;
+  return (w + cassini.wLibrationDeg * Math.sin(node)) * DEG;
+}
+
+/** Эклиптические координаты J2000 → экваториальные ICRF (поворот на наклон эклиптики). */
+function equatorialFromEcliptic(ecliptic: Vector3, out: Vector3): Vector3 {
+  const cosE = Math.cos(OBLIQUITY_J2000);
+  const sinE = Math.sin(OBLIQUITY_J2000);
+
+  return out.set(
+    ecliptic.x,
+    ecliptic.y * cosE - ecliptic.z * sinE,
+    ecliptic.y * sinE + ecliptic.z * cosE,
+  );
 }
 
 function clampUnit(value: number): number {
