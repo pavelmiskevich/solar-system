@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { PerspectiveCamera, Vector3 } from 'three';
 
+import { SIZE_PRESETS } from '../src/core/sceneState';
 import { julianDayFromDate } from '../src/core/units';
 import { MOON_MASS_FRACTION } from '../src/data/bodies';
 import { SatelliteOrbits } from '../src/scene/satelliteOrbits';
-import { SIZE_PRESETS, SolarSystem, type Body } from '../src/scene/system';
+import { SolarSystem, type Body } from '../src/scene/system';
 
 /**
  * Множитель размеров раздувает планетную систему целиком: тела, кольца и

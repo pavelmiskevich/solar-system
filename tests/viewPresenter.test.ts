@@ -64,6 +64,7 @@ function harness(greeting0: ActiveGreeting | null = null): Harness {
   const bodies = new Map<string, TravelTarget>();
   let greeting = greeting0;
   let exposureDistance = -1;
+  let exaggeration = 1;
 
   const selection: ViewSelection = {
     setBody: (id) => marks.push(`body:${id ?? '-'}`),
@@ -94,6 +95,13 @@ function harness(greeting0: ActiveGreeting | null = null): Harness {
     selection,
     resetExposure: (distance) => {
       exposureDistance = distance;
+    },
+    sizeExaggeration: () => exaggeration,
+    setSizeExaggeration: (value) => {
+      // Слово в порядке важнее значения: порядок и есть договорённость
+      // «множитель до камеры».
+      marks.push(`size:${value}`);
+      exaggeration = value;
     },
   });
 
@@ -220,6 +228,71 @@ describe('показ видов', () => {
     expect(h.orbit.isActive).toBe(true);
     expect(h.orbit.radius / venus.radius).toBeCloseTo(5, 6);
     expect(h.marks).toEqual(['body:venus']);
+  });
+
+  /*
+   * Множитель размеров в ссылке (#252): от него зависят видимые радиусы тел,
+   * орбиты спутников и положение Земли относительно барицентра, поэтому координаты
+   * камеры из ссылки сняты при нём. Ставить множитель после камеры - значило бы
+   * получить другой кадр: тот же свободный полёт оказался бы внутри планеты или
+   * в десятках радиусов от неё.
+   */
+
+  /** Записывать в порядок и саму постановку камеры, затемняя метод на экземпляре. */
+  function watchPlacement(h: Harness): void {
+    const place = h.flight.placeLookingAt.bind(h.flight);
+    h.flight.placeLookingAt = (position, target) => {
+      h.marks.push('place');
+      place(position, target);
+    };
+  }
+
+  it('множитель из ссылки встаёт до расстановки камеры: свободный вид', () => {
+    const h = harness();
+    watchPlacement(h);
+    const position = new Vector3(1e8, 2e7, -3e8);
+
+    h.views.apply({
+      sizeExaggeration: 100,
+      view: { kind: 'free', position: [position.x, position.y, position.z], yaw: 90, pitch: 0 },
+    });
+
+    expect(h.marks).toEqual(['size:100', 'place']);
+    expect(h.flight.worldPosition.distanceTo(position)).toBeLessThan(1e-6);
+  });
+
+  it('множитель из ссылки встаёт до расстановки камеры: вид вокруг тела', () => {
+    const h = harness();
+    const earth = h.addBody('earth', new Vector3(1.5e8, 0, 0), 6371);
+    watchPlacement(h);
+
+    h.views.apply({
+      sizeExaggeration: 1000,
+      view: { kind: 'body', body: 'earth', radii: 3, azimuth: 0, elevation: 0 },
+    });
+
+    // Камера в 3 видимых радиусах: множитель уже учтён там, где он учтён был.
+    expect(h.marks).toEqual(['size:1000', 'place', 'body:earth']);
+    expect(h.flight.worldPosition.distanceTo(earth.worldPosition)).toBeCloseTo(3 * 6371, 0);
+  });
+
+  it('ссылка без множителя оставляет его как есть', () => {
+    const h = harness();
+    const position = new Vector3(1e8, 2e7, -3e8);
+
+    h.views.apply({ view: { kind: 'free', position: [position.x, position.y, position.z], yaw: 0, pitch: 0 } });
+
+    expect(h.marks.filter((mark) => mark.startsWith('size:'))).toEqual([]);
+  });
+
+  it('множитель в состоянии без вида всё равно восстанавливается', () => {
+    const h = harness();
+    watchPlacement(h);
+
+    h.views.apply({ sizeExaggeration: 10 });
+
+    expect(h.marks).toEqual(['size:10']);
+    expect(h.views.read().sizeExaggeration).toBe(10);
   });
 
   it('готовый вид ставит дату и скорость рывком, а камеру отправляет в перелёт', () => {
@@ -400,6 +473,9 @@ describe('показ видов', () => {
 
   it('состояние со сцены и из адреса - один и тот же вид: ссылка не теряет ничего', () => {
     const h = harness();
+    // Множитель - часть кадра (#252): без него та же ссылка вернула бы другие
+    // видимые радиусы, а с ними и другой кадр.
+    h.views.apply({ sizeExaggeration: 100 });
     h.clock.jd = 2460000.25;
     h.clock.timeScale = 30.44;
     h.clock.paused = true;
@@ -410,11 +486,13 @@ describe('показ видов', () => {
 
     const state = h.views.read();
     expect(state.language).toBeTruthy();
+    expect(state.sizeExaggeration).toBe(100);
 
     // Круг «сцена - адрес - сцена»: то, что человек пересылает другому, должно
     // показывать то же самое. Скорость взята со ступени лестницы: адрес её
     // сохраняет, а промежуточное значение ползунка привязался бы к ближайшей.
-    const back = decodeSceneState(encodeSceneState(state));
+    const search = encodeSceneState(state);
+    const back = decodeSceneState(search);
 
     // Дата в адресе живёт секундами, поэтому она сравнивается с точностью до них.
     expect(back.jd).toBeCloseTo(state.jd ?? 0, 4);
@@ -422,6 +500,8 @@ describe('показ видов', () => {
     expect(back.paused).toBe(true);
     expect(back.language).toBe(state.language);
     expect(back.view).toEqual(state.view);
+    expect(search).toContain('m=100');
+    expect(back.sizeExaggeration).toBe(100);
   });
 
   it('каждый готовый вид показывает то тело, которое у него записано', () => {
