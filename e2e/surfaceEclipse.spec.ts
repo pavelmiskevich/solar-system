@@ -79,6 +79,54 @@ async function lookAtSunFrom(page: Page, point: Vec, fovDeg = 6): Promise<void> 
   await waitForFrames(page, 3);
 }
 
+/**
+ * Свет в центральном диске фиксированного радиуса: средняя яркость и доля
+ * светлых пикселей.
+ *
+ * Минимум по кадру для этого теста не годится: чёрные пиксели бывают и в
+ * контрольном кадре - космос вне ореола, тёмный край спутника у границы
+ * поля, - и минимум там ровно нуль. Любой порог от него превращается в
+ * сравнение `0 < 0`. Средняя яркость по одному и тому же диску в обоих
+ * кадрах различает их в разы: закрытое Солнце - не одна тёмная клетка,
+ * а потемнение всей области, и доля светлых пикселей это же фиксирует
+ * как долю площади.
+ */
+async function spotLight(page: Page, radiusPx: number): Promise<{ mean: number; brightShare: number }> {
+  const shot = (await page.screenshot()).toString('base64');
+  return page.evaluate(async ([base64, radius]) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${base64 as string}`;
+    await image.decode();
+
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext('2d')!;
+    context.drawImage(image, 0, 0);
+    const { data } = context.getImageData(0, 0, image.width, image.height);
+
+    const cx = image.width / 2;
+    const cy = image.height / 2;
+    let sum = 0;
+    let bright = 0;
+    let count = 0;
+    for (let y = cy - radius; y < cy + radius; y += 2) {
+      for (let x = cx - radius; x < cx + radius; x += 2) {
+        const dx = x - cx;
+        const dy = y - cy;
+        if (dx * dx + dy * dy > radius * radius) continue;
+        const i = ((y | 0) * image.width + (x | 0)) * 4;
+        const light = (data[i]! + data[i + 1]! + data[i + 2]!) / 3;
+        sum += light;
+        // 40 - ниже уровня ореола, выше шума и звёздного фона.
+        if (light >= 40) bright += 1;
+        count += 1;
+      }
+    }
+    return { mean: sum / count, brightShare: bright / count };
+  }, [shot, radiusPx] as const);
+}
+
 /** Точка на том же расстоянии от центра планеты, но в стороне от оси тени. */
 async function asideOf(page: Page, point: Vec, km: number): Promise<Vec> {
   return page.evaluate(({ point, km }) => {
@@ -149,16 +197,20 @@ test.describe('затмение с поверхности планеты', () =>
     });
     await page.waitForTimeout(2500);
     await waitForFrames(page, 3);
-    const eclipsed = await frameLight(page, 0.03, 6);
+    // Диск 24 px: при fov 6° на вьюпорте 600 px радиус Ио ~30 px, поэтому
+    // затмённый кадр - сплошное тело; в контрольном в диск входят Солнце
+    // (радиус ~5 px) и корона (~17 px) - примерно половина площади света.
+    const eclipsed = await spotLight(page, 24);
 
     await lookAtSunFrom(page, await asideOf(page, axis!, IO_ASIDE_KM));
-    const control = await frameLight(page, 0.03, 6);
+    const control = await spotLight(page, 24);
 
-    expect(control.red, 'вне оси тени Солнце с Юпитера ярко видно').toBeGreaterThan(40);
-    // Угловой радиус Ио вшестеро больше солнечного и вдвое больше короны:
-    // закрыто всё, что светит, - центр кадра чернее контроля в десятки раз.
-    expect(eclipsed.red).toBeLessThan(control.red * 0.15);
-    expect(eclipsed.min).toBeLessThan(control.min * 0.25);
+    // Замерено: на оси mean = 0, brightShare = 0; вне оси mean ~91,
+    // brightShare ~0.5. Пороги отделены от замеров в разы.
+    expect(control.mean, 'вне оси тени Солнце с Юпитера ярко видно').toBeGreaterThan(40);
+    expect(eclipsed.mean, 'на оси тени тот же диск не затемнён').toBeLessThan(control.mean * 0.1);
+    expect(control.brightShare, 'вне оси тени половина диска светится').toBeGreaterThan(0.35);
+    expect(eclipsed.brightShare, 'на оси тени остались светлые пиксели').toBeLessThan(0.02);
 
     expectNoErrors(errors);
   });
@@ -171,21 +223,21 @@ test.describe('затмение с поверхности планеты', () =>
 
     // Солнце с Марса почти вдвое больше Фобоса, поэтому тот не закрывает его:
     // посреди сияния остаётся чёрный диск, и это кольцеобразное затмение.
-    // fov 6°: Фобос ~12 px, солнечный диск ~21 px, корона ~73 px.
+    // fov 6° на вьюпорте 600 px: радиус Фобоса ~10 px, солнечного диска
+    // ~18 px, короны ~60 px. Меряем диск кругом 9 px: на оси в нём только
+    // тело, в контроле - сплошная середина Солнца.
     await lookAtSunFrom(page, axis!);
-    const centre = await frameLight(page, 0.017, 3);
+    const centre = await spotLight(page, 9);
     const ring = await frameLight(page, 0.06, 6);
 
     await lookAtSunFrom(page, await asideOf(page, axis!, PHOBOS_ASIDE_KM));
-    const control = await frameLight(page, 0.017, 3);
+    const control = await spotLight(page, 9);
 
+    // Замерено: на оси mean ~0.07, вне оси mean ~250, brightShare 1.
     // Контроль - тот же вид в стороне от оси: там в центре кадра Солнце
-    // целиком, и самых тёмных пикселей почти нет.
-    expect(control.min, 'вне оси тени центр кадра - солнечный диск').toBeGreaterThan(100);
-    // А на оси в центре кадра - тело: даже с учётом ореола вокруг Фобоса
-    // заметно темнее, чем Солнце на том же месте в паре десятков километров.
-    expect(centre.min).toBeLessThan(control.min * 0.5);
-    expect(centre.red).toBeLessThan(control.red * 0.6);
+    // целиком. На оси тело заметно его глушит - но не гасит вовсе.
+    expect(control.mean, 'вне оси тени центр кадра - солнечный диск').toBeGreaterThan(100);
+    expect(centre.mean, 'Фобос не затемняет центр кадра').toBeLessThan(control.mean * 0.5);
     // И при этом вокруг диска светло: затмение кольцеобразное, не полное.
     expect(ring.red, 'кольцо света вокруг Фобоса').toBeGreaterThan(40);
 
