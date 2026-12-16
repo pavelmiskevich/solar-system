@@ -120,6 +120,14 @@ function bindKeyboard(options: SceneInputOptions): void {
     const field = focusedField(event.target);
     if (!belongsToScene({ ...pressOf(event), field })) return;
 
+    // Удержание переключателя - одно нажатие, а не дребезг с частотой
+    // автоповтора: удержанная P ставила и снимала паузу десятки раз. И проверка
+    // стоит до блока «взял рули»: автоповтор не должен перерешать то, что
+    // решило первое нажатие. Esc, закрывший справку, к автоповтору находил
+    // диалог уже закрытым и снимал орбитальный режим - один физический жест
+    // давал два результата (#253).
+    if (event.repeat && !repeats(event.code)) return;
+
     // Esc выводит из поля: иначе фокус остался бы в нём, почти невидимый, и
     // следующая клавиша снова досталась бы полю. Кнопку он не трогает: она
     // забирает себе только пробел и Enter, а фокус на ней - то место, куда
@@ -148,10 +156,6 @@ function bindKeyboard(options: SceneInputOptions): void {
       const closesDialog = event.code === 'Escape' && (help.isOpen || support.isOpen);
       if (!closesDialog) orbit.release();
     }
-
-    // Удержание переключателя - одно нажатие, а не дребезг с частотой
-    // автоповтора: удержанная P ставила и снимала паузу десятки раз.
-    if (event.repeat && !repeats(event.code)) return;
 
     switch (event.code) {
       // Стрелки принадлежат экскурсии, пока она идёт: они переводят её на
