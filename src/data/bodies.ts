@@ -345,7 +345,8 @@ const PLUTO_POLE = { poleRa: 132.993, poleDec: -6.163 };
  * вокруг полюса Нептуна идёт вспять: МАС оставляет северным полюсом тот, что
  * лежит к северу от неизменной плоскости, и меняет знак скорости. Ровно так же
  * записаны Венера и Уран, и по той же причине их сутки в карточке
- * отрицательные.
+ * отрицательные. Так же записаны спутники Урана: планета лежит на боку, и
+ * вокруг своего полюса МАС они идут вспять вместе с нею.
  */
 function synchronous(pole: { poleRa: number; poleDec: number }, periodDays: number) {
   return { poleRa: pole.poleRa, poleDec: pole.poleDec, primeMeridian: 0, rotationRate: 360 / periodDays };
@@ -584,7 +585,11 @@ export const MOONS: BodyDefinition[] = [
     color: 0x9b8e85,
     parent: 'uranus',
     tidallyLocked: true,
-    rotation: synchronous(URANUS_POLE, 8.705872),
+    // Уран лежит на боку: вокруг полюса из таблицы МАС он вращается вспять
+    // (скорость -501 °/сут), и его спутники обращаются вокруг его южного
+    // полюса. Период со знаком минус - вращение Титании вокруг полюса МАС
+    // обратное, как у самого Урана; орбиты при этом ставит `satelliteOrbitBasis`.
+    rotation: synchronous(URANUS_POLE, -8.705872),
     satellite: {
       a: 436300,
       e: 0.0011,
@@ -604,7 +609,8 @@ export const MOONS: BodyDefinition[] = [
     color: 0x8d8077,
     parent: 'uranus',
     tidallyLocked: true,
-    rotation: synchronous(URANUS_POLE, 13.463239),
+    // Обратное вращение, как у Титании выше.
+    rotation: synchronous(URANUS_POLE, -13.463239),
     satellite: {
       a: 583519,
       e: 0.0014,

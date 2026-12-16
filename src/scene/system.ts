@@ -34,7 +34,7 @@ import { PlanetRings } from './rings';
 import type { EclipticVector } from '../physics/kepler';
 import { positionAt } from '../physics/kepler';
 import { moonPositionAt } from '../physics/moon';
-import { equatorialBasis, orientationAt, tidalOrientation } from '../physics/rotation';
+import { equatorialBasis, orientationAt, satelliteOrbitBasis, tidalOrientation } from '../physics/rotation';
 import { satellitePosition } from '../physics/satellite';
 
 /**
@@ -427,7 +427,7 @@ export class SolarSystem {
       if (!host) continue;
 
       satellitePosition(satellite, jd, scratchOrbit).multiplyScalar(k);
-      equatorialBasis(host.definition.rotation, scratchBasis);
+      satelliteOrbitBasis(host.definition.rotation, scratchBasis);
 
       body.worldPosition
         .copy(host.worldPosition)

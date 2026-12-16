@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Vector3 } from 'three';
 
-import { satellitePosition } from '../src/physics/satellite';
-import { equatorialBasis, tidalOrientation } from '../src/physics/rotation';
+import { orbitNormalInHost, satellitePosition } from '../src/physics/satellite';
+import { equatorialBasis, satelliteOrbitBasis, tidalOrientation } from '../src/physics/rotation';
 import { MOONS, bodyById } from '../src/data/bodies';
 import { JD_J2000, SECONDS_PER_DAY, julianDayFromDate } from '../src/core/units';
 import { positionAt } from '../src/physics/kepler';
@@ -197,25 +197,47 @@ describe('крупные спутники планет', () => {
     }
   });
 
-  it('Тритон обращается в обратную сторону, остальные - в прямую', () => {
-    // Признак обратного движения - знак проекции момента импульса на полюс
-    // планеты. Ось z у `satellitePosition` и есть полюс, поэтому проекция
-    // считается по двум соседним точкам орбиты без всяких поворотов.
-    const alongPole = (id: string) => {
-      const elements = bodyById(id)!.satellite!;
-      const first = satellitePosition(elements, JD_J2000);
-      const next = satellitePosition(elements, JD_J2000 + elements.period / 64);
+  /** Физическая ось вращения планеты в осях сцены: по правилу буравчика, а не полюс МАС. */
+  const hostSpin = (hostId: string): Vector3 => {
+    const rotation = bodyById(hostId)!.rotation;
+    return equatorialBasis(rotation).pole.clone().multiplyScalar(Math.sign(rotation.rotationRate));
+  };
 
-      return first.x * next.y - first.y * next.x;
-    };
+  /** Момент импульса орбиты в осях сцены - тем же базисом, что ставит спутник в сцене. */
+  const orbitMomentum = (id: string): Vector3 => {
+    const definition = bodyById(id)!;
+    const basis = satelliteOrbitBasis(bodyById(definition.parent!)!.rotation);
+    const local = orbitNormalInHost(definition.satellite!);
+    return new Vector3()
+      .addScaledVector(basis.node, local.x)
+      .addScaledVector(basis.third, local.y)
+      .addScaledVector(basis.pole, local.z)
+      .normalize();
+  };
 
-    // Тритон - захваченное тело, единственный крупный спутник системы на
-    // обратной орбите. Из-за неё он и падает на Нептун.
-    expect(alongPole('triton')).toBeLessThan(0);
+  it('обращение всех, кроме Тритона, идёт в сторону физического вращения планеты', () => {
+    // Знак проекции момента импульса орбиты на физическую ось планеты отвечает
+    // на вопрос, в какую сторону спутник обходит планету. У Урана физическая
+    // ось противоположна полюсу из таблицы МАС, и спутники раньше обращались
+    // против планеты (#176, шаг B). Тритон - захваченное тело, он идёт вспять
+    // и относительно своей планеты, и относительно эклиптики.
+    for (const [id, parent] of Object.entries(HOSTS)) {
+      const along = orbitMomentum(id).dot(hostSpin(parent));
+      if (id === 'triton') expect(along, id).toBeLessThan(0);
+      else expect(along, id).toBeGreaterThan(0.99);
+    }
+  });
 
-    for (const id of ids) {
-      if (id === 'triton') continue;
-      expect(alongPole(id), id).toBeGreaterThan(0);
+  it('спутники Урана и Харон обращаются видимо вспять: момент импульса под эклиптику', () => {
+    // Ось Y сцены - северный полюс эклиптики. Момент импульса систем Урана и
+    // Плутона направлен под эклиптику, поэтому с севера Земли их спутники идут
+    // по часовой стрелке, и средняя видимая скорость у них отрицательная.
+    const eclipticNorth = new Vector3(0, 1, 0);
+    for (const id of ['titania', 'oberon', 'charon']) {
+      expect(orbitMomentum(id).dot(eclipticNorth), id).toBeLessThan(0);
+    }
+    for (const id of ['io', 'titan']) {
+      expect(orbitMomentum(id).dot(eclipticNorth), id).toBeGreaterThan(0);
     }
   });
 
@@ -247,15 +269,19 @@ describe('крупные спутники планет', () => {
     }
   });
 
-  it('у Тритона сутки обратные, как у Венеры и Урана', () => {
+  it('у Тритона и спутников Урана сутки обратные', () => {
     // МАС считает северным полюсом тот, что лежит к северу от неизменной
-    // плоскости. У Тритона это полюс со стороны нептунова севера, а вращение
-    // вокруг него идёт вспять - знак скорости отрицательный, и карточка
-    // показывает обратные сутки, что правда.
-    expect(bodyById('triton')!.rotation.rotationRate).toBeLessThan(0);
+    // плоскости. У Тритона это полюс со стороны нептунова севера, у Титании и
+    // Оберона - полюс Урана. Вокруг обоих таких полюсов обращение идёт вспять:
+    // Уран лежит на боку, и его спутники обращаются вокруг его южного полюса,
+    // как и сам Уран. Знак скорости отрицательный, и карточка показывает
+    // обратные сутки, что правда.
+    for (const id of ['triton', 'titania', 'oberon']) {
+      expect(bodyById(id)!.rotation.rotationRate, id).toBeLessThan(0);
+    }
 
     for (const id of ids) {
-      if (id === 'triton') continue;
+      if (id === 'triton' || id === 'titania' || id === 'oberon') continue;
       expect(bodyById(id)!.rotation.rotationRate, id).toBeGreaterThan(0);
     }
   });
@@ -284,7 +310,7 @@ describe('фаза спутников по наблюдениям', () => {
     }
     const host = place(definition.parent, jd);
     const local = satellitePosition(definition.satellite!, jd);
-    const basis = equatorialBasis(bodyById(definition.parent)!.rotation);
+    const basis = satelliteOrbitBasis(bodyById(definition.parent)!.rotation);
     return host
       .addScaledVector(basis.node, local.x)
       .addScaledVector(basis.third, local.y)
