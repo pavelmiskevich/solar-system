@@ -121,6 +121,19 @@ describe('наклон оси спутников (#176)', () => {
     expect(facts('triton').axialTiltDeg).toBeLessThan(0.01);
   });
 
+  it('карточки Титании и Оберона: обратное вращение, наклон к своей орбите', () => {
+    // Уран лежит на боку: вокруг полюса из таблицы МАС и сама планета, и её
+    // спутники идут вспять, поэтому сутки Титании и Оберона отрицательные -
+    // тот же знак, что у суток Урана. При этом ось спутника остаётся почти
+    // перпендикулярна его собственной орбите: базис орбит взят физическим
+    // полюсом, и менять один лишь знак вращения не пришлось.
+    expect(facts('titania').rotationPeriodDays).toBeCloseTo(-8.705872, 6);
+    expect(facts('oberon').rotationPeriodDays).toBeCloseTo(-13.463239, 6);
+    for (const id of ['titania', 'oberon']) {
+      expect(facts(id).axialTiltDeg, id).toBeLessThan(2);
+    }
+  });
+
   it('у планет наклон по-прежнему к их собственной орбите', () => {
     expect(facts('earth').axialTiltDeg).toBeCloseTo(23.44, 1);
     expect(facts('saturn').axialTiltDeg).toBeCloseTo(26.73, 1);

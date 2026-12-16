@@ -3,7 +3,7 @@ import type { BufferGeometry, ShaderMaterial } from 'three';
 
 import { MOON, MOONS } from '../data/bodies';
 import { sampleMoonOrbit } from '../physics/moon';
-import { equatorialBasis } from '../physics/rotation';
+import { satelliteOrbitBasis } from '../physics/rotation';
 import { sampleSatelliteOrbit } from '../physics/satellite';
 import { ORBIT_OPACITY, createOrbitLine, smoothstep } from './orbits';
 import { eclipticToScene } from './system';
@@ -109,7 +109,7 @@ export class SatelliteOrbits {
 
       // Точки орбиты приходят в экваториальной системе планеты, и переводит их
       // в сцену тот же базис, которым сцена расставляет сами спутники.
-      const basis = equatorialBasis(host.definition.rotation);
+      const basis = satelliteOrbitBasis(host.definition.rotation);
       const points = sampleSatelliteOrbit(satellite, SEGMENTS);
       const positions = new Float32Array(points.length * 3);
       const scratch = new Vector3();
