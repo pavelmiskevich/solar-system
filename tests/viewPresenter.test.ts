@@ -282,6 +282,30 @@ describe('показ видов', () => {
     expect(h.flight.worldPosition.distanceTo(arrival)).toBeLessThan(1);
   });
 
+  it('смена масштаба тел в середине перелёта к виду не сбивает дистанцию (#251)', () => {
+    // Клавиша M меняет видимый радиус тела; вид же задал дистанцию в радиусах.
+    // Перелёт обязан читать радиус заново - как это делает обычный перелёт к телу.
+    const h = harness();
+    const earth = h.addBody('earth', new Vector3(1.5e8, 0, 0), 6371);
+    h.flight.placeLookingAt(new Vector3(0, 0, -1e8), new Vector3(0, 0, 0));
+    const view = scenarioById('solar-eclipse')!.state.view;
+
+    h.views.showView('earth', { view: { ...view } });
+    for (let frame = 0; h.travel.isActive && frame < 30; frame++) {
+      h.travel.update(1 / 60, h.flight, h.sunPosition);
+    }
+    // Так в сцене делает applySizeExaggeration: видимый радиус тела растёт
+    // вместе с множителем. В интерфейсе перелёта он только для чтения.
+    (earth as { radius: number }).radius = 63710; // ×10, как после нажатия M.
+    for (let frame = 0; h.travel.isActive && frame < 60 * 12; frame++) {
+      h.travel.update(1 / 60, h.flight, h.sunPosition);
+    }
+
+    const radii = earth.worldPosition.distanceTo(h.flight.worldPosition) / earth.radius;
+    // До правки здесь 0.3 радиуса - внутри планеты.
+    expect(radii).toBeCloseTo(view.radii, 6);
+  });
+
   it('вид - выбор зрителя: экскурсия отменяется до перелёта, поздравление закрывается', () => {
     const h = harness({ id: 'newyear', layoutJd: 2460000.5 });
     h.addBody('saturn', new Vector3(1.4e9, 2e7, -3e8), 60000);
