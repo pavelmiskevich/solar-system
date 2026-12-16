@@ -86,4 +86,43 @@ test.describe('готовые виды', () => {
       expectNoErrors(errors);
     });
   }
+
+  /**
+   * Масштаб тел в начале перелёта к виду (#251).
+   *
+   * Вид задаёт дистанцию в радиусах, а перелёт переводил её в километры один
+   * раз - против радиуса на старте. Нажатая в начале перелёта клавиша M
+   * раздувает тела в десять раз, и прежнее расстояние становится 0.3 нового
+   * радиуса: прибытие - внутри планеты, а орбитальный режим с её края
+   * отодвигает камеру до своего минимума (1.15 радиуса вместо трёх).
+   */
+  test('смена масштаба тел в начале перелёта оставляет вид на его радиусах', async ({
+    page,
+  }) => {
+    const errors = await openScene(page, { url: '/?d=2026-01-01T00:00:00Z&b=earth&r=3&az=0&el=0&p=1' });
+
+    await page.getByRole('button', { name: /Виды/ }).click();
+    await page.locator('[data-scenario="solar-eclipse"]').click();
+    // Тот же шаг, что в репродукции: M сразу после выбора вида, ×1 → ×10.
+    await page.keyboard.press('KeyM');
+
+    await page.waitForFunction(() => window.sim.travel.isActive === false, null, { timeout: 60_000 });
+    await waitForFrames(page, 3);
+
+    const arrival = await distanceInRadii(page, 'earth');
+    expect(arrival, 'прибытие не в трёх радиусах ×10').toBeCloseTo(3, 0);
+
+    // После стабилизации орбитальный режим не должен уводить камеру: на
+    // дефекте он поднимал её до своего минимума - 1.15 радиуса.
+    await waitForFrames(page, 30);
+    expect(await distanceInRadii(page, 'earth'), 'расстояние уплыло после прибытия').toBeCloseTo(3, 0);
+
+    // Привязку ждём так же, как в тесте выше по файлу: она наступает через
+    // несколько кадров после прибытия, и адрес с `r` появляется только с ней.
+    await page.waitForFunction((id) => window.sim.frame.targetId === id, 'earth', { timeout: 20_000 });
+    // Адрес отражает вид: тот же r, что задал вид, а не 0.893 из репродукции.
+    expect(new URL(page.url()).searchParams.get('r')).toMatch(/^3(\.\d+)?$/);
+
+    expectNoErrors(errors);
+  });
 });

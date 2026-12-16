@@ -102,15 +102,20 @@ export function slerpDirection(from: Vector3, to: Vector3, t: number, out = new 
 const perpendicular = new Vector3();
 
 /**
- * Куда встать у цели: направление от её центра и расстояние, км.
+ * Куда встать у цели: направление от её центра и расстояние в её радиусах.
  *
  * Не мировая точка: за время перелёта тело уедет по орбите на миллионы
  * километров, и точка, верная на старте, к прибытию окажется в пустоте.
  * Направление же остаётся верным всю дорогу.
+ *
+ * Расстояние - в радиусах, а не в километрах: видимый радиус тела может
+ * измениться в середине перелёта вместе с масштабом тел (клавиша M), и
+ * замороженные на старте километры дали бы прибытие внутрь выросшей планеты
+ * (#251). Километры получаются заново каждый кадр из текущего радиуса.
  */
 export interface ArrivalView {
   direction: Vector3;
-  distance: number;
+  distanceInRadii: number;
 }
 
 export class TravelController {
@@ -170,7 +175,7 @@ export class TravelController {
     this.target = target;
     this.elapsed = 0;
     this.arrival = arrival
-      ? { direction: arrival.direction.clone().normalize(), distance: arrival.distance }
+      ? { direction: arrival.direction.clone().normalize(), distanceInRadii: arrival.distanceInRadii }
       : null;
 
     this.startPosition.copy(cameraPosition);
@@ -257,9 +262,11 @@ export class TravelController {
 
     if (this.arrival) {
       this.endDirection.copy(this.arrival.direction);
+      // Расстояние - из текущего радиуса, а не из замеренного на старте:
+      // масштаб тел мог измениться в середине перелёта (#251).
       this.endPosition
         .copy(target.worldPosition)
-        .addScaledVector(this.endDirection, this.arrival.distance);
+        .addScaledVector(this.endDirection, this.arrival.distanceInRadii * Math.max(target.radius, 1e-6));
       return;
     }
 
