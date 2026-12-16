@@ -386,6 +386,7 @@ const views = new ViewPresenter({
   aim,
   sunPosition: sun.worldPosition,
   findTarget,
+  resetBodySizes: () => setSizePreset(0),
   stopTour: () => tour.cancel(),
   // Вид выбран человеком, поэтому поздравление уходит вместе с экскурсией.
   dismissGreeting: () => dismissGreeting(),
@@ -710,8 +711,16 @@ let sizeIndex = 0;
 
 const sizeOffset = new Vector3();
 
+/** Событие ставит камеру само, а при ручной смене размеров её нужно отвести. */
+function setSizePreset(index: number): void {
+  sizeIndex = index;
+  const value = SIZE_PRESETS[index]!;
+  system.setSizeExaggeration(value);
+  sun.setSizeExaggeration(value);
+}
+
 /**
- * Смена множителя размеров с отводом камеры.
+ * Следующий множитель размеров по кругу с отводом камеры.
  *
  * Расстояния между планетами остаются настоящими, а тела растут вместе с
  * орбитами своих спутников - значит, наблюдатель, стоявший в трёх радиусах
@@ -720,9 +729,8 @@ const sizeOffset = new Vector3();
  * в кадре сохраняется, и меняется ровно то, ради чего множитель включают -
  * соотношение размеров с расстояниями.
  */
-function applySizeExaggeration(next: number): void {
+function cycleSizePreset(): void {
   const previous = system.getSizeExaggeration();
-  if (next === previous) return;
 
   const anchor =
     (frame.targetId ? findTarget(frame.targetId) : undefined) ??
@@ -734,10 +742,10 @@ function applySizeExaggeration(next: number): void {
   // и качка Земли вокруг барицентра, так что тело-якорь само сдвинется.
   if (anchor) sizeOffset.subVectors(flight.worldPosition, anchor.worldPosition);
 
-  system.setSizeExaggeration(next);
-  sun.setSizeExaggeration(next);
+  setSizePreset((sizeIndex + 1) % SIZE_PRESETS.length);
   if (!anchor) return;
 
+  const next = system.getSizeExaggeration();
   flight.worldPosition.copy(anchor.worldPosition).addScaledVector(sizeOffset, next / previous);
 
   // Якорь уже переехал на новое место, и камера встала у него. Привязка
@@ -763,14 +771,6 @@ function toggleSky(): void {
   const enabled = !constellations.isEnabled();
   constellations.setEnabled(enabled);
   skyLabels.setEnabled(enabled);
-}
-
-/** Следующий множитель размеров по кругу. */
-function cycleSizePreset(): void {
-  // Раздутые тела - честная модель, а не обман: вместе с планетой растёт вся
-  // её внутренняя геометрия, а расстояния остаются настоящими.
-  sizeIndex = (sizeIndex + 1) % SIZE_PRESETS.length;
-  applySizeExaggeration(SIZE_PRESETS[sizeIndex]!);
 }
 
 /**
