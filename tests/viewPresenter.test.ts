@@ -13,10 +13,12 @@ import {
 } from '../src/camera/viewPresenter';
 import { SimClock } from '../src/core/clock';
 import { encodeSceneState, decodeSceneState } from '../src/core/sceneState';
-import { DEG } from '../src/core/units';
-import type { EventRow } from '../src/data/events';
+import { DEG, julianDayFromDate } from '../src/core/units';
+import { describeEvent, type EventRow } from '../src/data/events';
 import { greetingAddressJd } from '../src/data/greetings';
 import { SCENARIOS, scenarioById } from '../src/data/scenarios';
+import { conjunctions, planetParades, transits } from '../src/physics/events';
+import { SolarSystem } from '../src/scene/system';
 
 /**
  * Показ видов: готового вида, события, поздравления и ссылки.
@@ -52,7 +54,7 @@ interface Harness {
   setGreeting(greeting: ActiveGreeting | null): void;
 }
 
-function harness(greeting0: ActiveGreeting | null = null): Harness {
+function harness(greeting0: ActiveGreeting | null = null, system?: SolarSystem): Harness {
   const marks: string[] = [];
   const clock = new SimClock(new Date(Date.UTC(2026, 0, 1, 12)));
   const flight = new FlightControls(page as unknown as HTMLElement);
@@ -81,6 +83,10 @@ function harness(greeting0: ActiveGreeting | null = null): Harness {
     aim,
     sunPosition,
     findTarget: (id) => bodies.get(id),
+    resetBodySizes: () => {
+      marks.push('sizes:reset');
+      system?.setSizeExaggeration(1);
+    },
     // Так экскурсия ведёт себя в сцене: отменяясь, она снимает и свой перелёт.
     stopTour: () => {
       marks.push('tour');
@@ -341,6 +347,33 @@ describe('показ видов', () => {
     ]);
   });
 
+  describe('события с околоземной точки', () => {
+    const jd = (date: string) => julianDayFromDate(new Date(date));
+    const events = [
+      planetParades(jd('2026-04-15'), jd('2026-04-25'))[0]!,
+      conjunctions('venus', 'jupiter', jd('2032-02-01'), jd('2032-02-15'))[0]!,
+      transits('mercury', jd('2032-11-01'), jd('2032-11-30'))[0]!,
+    ];
+
+    for (const event of events) {
+      const row = describeEvent(event);
+      it.each([1, 10, 100, 1000])(`${row.id} при ×%d ставит камеру вне Земли`, (scale) => {
+        const system = new SolarSystem();
+        const h = harness(null, system);
+        system.setSizeExaggeration(scale);
+        h.views.showEvent(row);
+        system.update(h.clock.jd);
+
+        // При увеличении тел у Земли меняется и радиус, и положение относительно
+        // барицентра. Проверяем расстояние до центра именно отрисованной Земли.
+        const earth = system.find('earth')!;
+        const distance = h.flight.worldPosition.distanceTo(earth.worldPosition);
+        expect(distance / earth.visualRadius).toBeCloseTo(20, 4);
+        expect(system.getSizeExaggeration()).toBe(1);
+      });
+    }
+  });
+
   it('парад планет - событие без тела: камера встаёт на месте, перелёта нет', () => {
     const h = harness();
     const position = new Vector3(1.5e8, 6e6, -2e7);
@@ -364,6 +397,7 @@ describe('показ видов', () => {
     expect(h.marks).toEqual([
       'greeting',
       'tour',
+      'sizes:reset',
       'body:-',
       'hint',
       'scenario:-',

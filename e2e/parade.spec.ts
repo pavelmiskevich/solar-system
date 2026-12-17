@@ -1,6 +1,12 @@
 import { expect, test } from '@playwright/test';
 
-import { EVENT_ROWS_TIMEOUT_MS, expectNoErrors, openScene, waitForFrames } from './helpers';
+import {
+  distanceInRadii,
+  EVENT_ROWS_TIMEOUT_MS,
+  expectNoErrors,
+  openScene,
+  waitForFrames,
+} from './helpers';
 
 /**
  * Парад планет в списке событий.
@@ -15,6 +21,31 @@ import { EVENT_ROWS_TIMEOUT_MS, expectNoErrors, openScene, waitForFrames } from 
  */
 
 test.describe('парад планет', () => {
+  test('при выборе парада после увеличения тел камера остаётся вне Земли', async ({ page }) => {
+    const errors = await openScene(page, { url: '/?d=2026-01-01T00:00:00Z&p=1&lang=ru' });
+    const scale = () => page.evaluate(() => window.sim.system.getSizeExaggeration());
+    const sunRadius = () => page.evaluate(() => window.sim.sun.visualRadius);
+    const realSun = await sunRadius();
+    await page.keyboard.press('KeyM');
+    await page.keyboard.press('KeyM');
+    expect(await scale()).toBe(100);
+
+    await page.keyboard.press('KeyE');
+    const parade = page.locator('[data-event^="planet-parade"][data-event$="2026-04-20T12"]');
+    await expect(parade).toBeVisible({ timeout: EVENT_ROWS_TIMEOUT_MS });
+    await parade.click();
+    await waitForFrames(page, 3);
+    expect(await distanceInRadii(page, 'earth')).toBeCloseTo(20, 2);
+    expect(await scale()).toBe(1);
+    expect(await sunRadius()).toBe(realSun);
+
+    // После возврата к ×1 клавиша M должна продолжить с ×10, а не с ×1000.
+    await page.keyboard.press('KeyM');
+    expect(await scale()).toBe(10);
+    expect(await sunRadius()).toBe(realSun * 10);
+    expectNoErrors(errors);
+  });
+
   test('строка есть в списке и названа числом планет', async ({ page }) => {
     const errors = await openScene(page);
     await page.keyboard.press('KeyE');
