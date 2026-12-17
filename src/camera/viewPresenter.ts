@@ -60,7 +60,7 @@ export interface ViewDependencies {
   sunPosition: Vector3;
   /** Тела сцены; неизвестного тела может и не быть - вид тогда не показан. */
   findTarget(id: string): TravelTarget | undefined;
-  /** Вернуть телам настоящие размеры перед постановкой камеры у Земли. */
+  /** Вернуть телам настоящие размеры перед постановкой камеры по эфемеридам. */
   resetBodySizes(): void;
   /**
    * Отменить экскурсию: вид выбрал зритель, и она на этом кончается. Вызывается
@@ -206,6 +206,8 @@ export class ViewPresenter {
     // точку под осью тени тем же способом, каким сцена восстанавливается по
     // ссылке, - иначе перелёт нацелил бы её на центр планеты, а не на Солнце.
     if (scenario.state.view.kind === 'free') {
+      // Координаты на оси тени рассчитаны для настоящих размеров планеты и спутника.
+      this.deps.resetBodySizes();
       this.showFreeView(scenario.state);
     } else if (!this.showView(scenario.body, { ...scenario.state, view: scenario.state.view })) {
       return;
@@ -225,8 +227,8 @@ export class ViewPresenter {
     // Событие выбирает зритель - как тело и готовый вид: экскурсия кончается.
     this.deps.stopTour();
     if (row.state.view.kind === 'free') {
-      // При увеличении меняются и радиус Земли, и её смещение от барицентра.
-      // Без возврата к ×1 точка из geocentricView может оказаться под поверхностью.
+      // При увеличении тел точка наблюдения у Земли или под тенью спутника
+      // может оказаться внутри планеты.
       this.deps.resetBodySizes();
       this.showFreeView(row.state);
     } else if (!this.showView(row.body, { ...row.state, view: row.state.view })) {

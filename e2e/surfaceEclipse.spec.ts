@@ -155,8 +155,12 @@ test.describe('затмение с поверхности планеты', () =>
   }) => {
     const errors = await openScene(page);
 
+    // Положение наблюдателя рассчитано для настоящего радиуса Юпитера.
+    await page.keyboard.press('KeyM');
+    expect(await page.evaluate(() => window.sim.system.getSizeExaggeration())).toBe(10);
     await page.getByRole('button', { name: /Виды/ }).click();
     await page.locator('[data-scenario="io-eclipse-from-jupiter"]').click();
+    expect(await page.evaluate(() => window.sim.system.getSizeExaggeration())).toBe(1);
     await page.waitForTimeout(1500);
     await waitForFrames(page, 3);
 
