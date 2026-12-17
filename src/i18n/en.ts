@@ -519,7 +519,7 @@ export const EN: Dictionary = {
         ? 'Under the shadow, the planet sees a total solar eclipse'
         : phase === 'annular'
           ? `${name(satellite)} is smaller than the Sun: beneath it the eclipse is annular`
-          : 'The shadow misses; only the penumbra grazes the planet',
+          : 'View from outside. The shadow axis misses the planet, so only the penumbra reaches it',
     satelliteEclipseHint: (phase: EclipsePhase | undefined): string =>
       phase === 'total'
         ? "The moon passes wholly into the planet's shadow and goes dark"

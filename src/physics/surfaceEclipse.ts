@@ -65,8 +65,8 @@ function length(v: EclipticVector): number {
  * Ось - прямая от Солнца через центр спутника. Если она втыкается в шар планеты,
  * это и есть место наибольшей фазы: там наблюдатель увидит максимум затмения.
  * Берётся ближняя к Солнцу точка пересечения - та, куда тень приходит первой.
- * Когда ось проходит мимо планеты, точки нет: теневой точки наблюдателю негде
- * встать, и это честный ответ «затмения с поверхности не будет».
+ * Когда ось проходит мимо, на поверхности всё ещё может быть видно частное
+ * затмение, но точки, где центры обоих дисков совпадают, нет.
  */
 export function shadowAxisGroundPoint(
   satelliteId: string,
@@ -120,18 +120,17 @@ function angularRadius(radiusKm: number, distanceKm: number): number {
 /**
  * Затмение с точки наблюдателя, стоящего на оси тени у поверхности планеты.
  *
- * Возвращает null, когда ось тени не достает до планеты: с поверхности смотреть
- * некуда, пятно проходит по космосу. Иначе считает, какими наблюдатель видит
- * диски Солнца и спутника и как они разошлись, - из этого и видно, полное
- * затмение (спутник больше и накрывает Солнце) или кольцеобразное (мельче,
- * вокруг остаётся кольцо света).
+ * Возвращает null, когда ось тени не пересекает поверхность планеты.
+ * Для центрального затмения считает угловые радиусы Солнца и спутника
+ * и расстояние между центрами их дисков. По ним можно отличить полное
+ * затмение от кольцеобразного.
  */
 export function surfaceEclipse(
   satelliteId: string,
   hostId: string,
   jd: number,
 ): SurfaceEclipse | null {
-  const ground = axisSurfacePoint(satelliteId, hostId, jd, 0);
+  const ground = shadowAxisGroundPoint(satelliteId, hostId, jd);
   if (!ground) return null;
   const observer = axisSurfacePoint(satelliteId, hostId, jd, OBSERVER_ALTITUDE_KM);
   if (!observer) return null;
@@ -155,9 +154,10 @@ export function surfaceEclipse(
   const dot = (toSun.x * toSat.x + toSun.y * toSat.y + toSun.z * toSat.z) / toSatLength;
   const separationDeg = Math.acos(Math.min(1, Math.max(-1, dot))) * RAD;
 
-  // Зенит наблюдателя - радиус планеты в точке входа оси; по нему считаем,
-  // высоко ли Солнце, иначе затмение тонет в сумерках у горизонта.
-  const up = { x: ground.x - observer.x, y: ground.y - observer.y, z: ground.z - observer.z };
+  // Местная вертикаль идёт от центра планеты к наблюдателю. Вектор от камеры
+  // к точке входа тени всегда направлен вдоль оси, прямо от Солнца.
+  const center = heliocentric(hostId, jd);
+  const up = { x: observer.x - center.x, y: observer.y - center.y, z: observer.z - center.z };
   const upLength = length(up) || 1;
   const zenithCos = (up.x * toSun.x + up.y * toSun.y + up.z * toSun.z) / upLength;
   const sunElevationDeg = 90 - Math.acos(Math.min(1, Math.max(-1, zenithCos))) * RAD;

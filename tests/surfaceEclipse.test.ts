@@ -3,8 +3,9 @@ import { Euler, Quaternion, Vector3 } from 'three';
 
 import { DEG, julianDayFromDate } from '../src/core/units';
 import { bodyById } from '../src/data/bodies';
-import { describeEvent } from '../src/data/events';
+import { describeEvent, upcomingEvents, visibleRows } from '../src/data/events';
 import { scenarioById } from '../src/data/scenarios';
+import { setLanguage } from '../src/i18n';
 import type { AstronomicalEvent } from '../src/physics/events';
 import { heliocentric, satelliteShadows } from '../src/physics/events';
 import {
@@ -82,14 +83,22 @@ describe('точка на поверхности под осью тени', () =
     const distance = toScene(point).distanceTo(jupiter);
     expect(Math.abs(distance - radiusOf('jupiter')) / radiusOf('jupiter')).toBeLessThan(1e-6);
 
-    // День, а не ночь: Солнце из этой точки высоко над горизонтом, иначе
-    // затмение смотреть незачем. Косинус зенитного угла меньше косинуса 70°.
+    // Из двух пересечений оси со сферой нужна точка на дневной стороне.
     const up = toScene(point).sub(jupiter).normalize();
     const toSun = toScene({ x: 0, y: 0, z: 0 }).sub(toScene(point)).normalize();
     expect(up.dot(toSun)).toBeGreaterThan(Math.cos(70 * DEG));
   });
 
-  it('направление на Солнце из этой точки проходит через центр спутника' , () => {
+  it('Солнце над горизонтом наблюдателя под тенью Ио', () => {
+    const g = surfaceEclipse('io', 'jupiter', event.jd)!;
+    const observer = toScene(g.observer);
+    const up = observer.clone().sub(place('jupiter', event.jd));
+    const elevation = 90 - up.angleTo(observer.clone().negate()) / DEG;
+    expect(elevation).toBeGreaterThan(0);
+    expect(g.sunElevationDeg).toBeCloseTo(elevation, 6);
+  });
+
+  it('направление на Солнце из этой точки проходит через центр спутника', () => {
     const g = surfaceEclipse('io', 'jupiter', event.jd);
     expect(g).not.toBeNull();
 
@@ -186,14 +195,32 @@ describe('вид с поверхности', () => {
     expect(Math.abs(altitude - radiusOf('jupiter') - OBSERVER_ALTITUDE_KM)).toBeLessThan(1);
   });
 
-  it('частная тень, где ось не доходит до диска, летит к планете, как летела', () => {
-    // Из поиска берётся первое частное: ось тени там не касается облаков,
-    // встать «под тень» некуда, и вид остаётся внешним.
-    const window = satelliteShadows('io', jd('2026-08-01T00:00:00Z'), jd('2026-08-20T00:00:00Z'));
-    const partial = window.find((row) => row.phase === 'partial');
-    if (!partial) return;
-
-    expect(describeEvent(partial).state.view.kind).toBe('body');
+  it('для частной тени Деймоса 4 января 2026 года список предлагает внешний вид Марса', () => {
+    const start = jd('2026-01-04T00:00:00Z');
+    const row = visibleRows(upcomingEvents(start, 0.01), start).find(
+      (item) => item.key === 'satellite-shadow-deimos-mars',
+    );
+    if (!row) throw new Error('В списке нет тени Деймоса на Марсе');
+    expect(row.date.toISOString().slice(0, 10)).toBe('2026-01-04');
+    // Ось проходит выше поверхности, но ниже высоты камеры. Пересечения
+    // со сферой радиуса R + h недостаточно, чтобы предложить вид с планеты.
+    const axis = place('deimos', row.jd).normalize();
+    const distance = place('mars', row.jd).cross(axis).length();
+    expect(distance).toBeGreaterThan(radiusOf('mars'));
+    expect(distance).toBeLessThan(radiusOf('mars') + OBSERVER_ALTITUDE_KM);
+    expect(shadowAxisGroundPoint('deimos', 'mars', row.jd)).toBeNull();
+    expect(surfaceEclipse('deimos', 'mars', row.jd)).toBeNull();
+    expect(surfaceEclipseView('deimos', 'mars', row.jd)).toBeNull();
+    expect(row.state.view).toMatchObject({ kind: 'body', body: 'mars', radii: 3 });
+    expect(row.hint).toMatch(/полутень/i);
+    expect(row.hint).toMatch(/снаружи/i);
+    try {
+      setLanguage('en');
+      expect(row.hint).toMatch(/penumbra/i);
+      expect(row.hint).toMatch(/outside/i);
+    } finally {
+      setLanguage('ru');
+    }
   });
 });
 
