@@ -8,7 +8,7 @@ import { RenderLoop } from './core/loop';
 import { AdaptiveQuality } from './core/quality';
 import { Viewport } from './core/renderer';
 import { fittingWidth } from './core/inscription';
-import { decodeSceneState, encodeSceneState } from './core/sceneState';
+import { decodeSceneState, encodeSceneState, SIZE_PRESETS } from './core/sceneState';
 import { AU, DEG, dateFromJulianDay } from './core/units';
 import { SCENARIOS } from './data/scenarios';
 import { EVENT_WINDOW_YEARS, coveredUntil, upcomingEventsInBackground } from './data/events';
@@ -31,7 +31,7 @@ import { InscriptionView } from './scene/inscription';
 import { MilkyWay } from './scene/milkyWay';
 import { Starfield } from './scene/starfield';
 import { Sun } from './scene/sun';
-import { SIZE_PRESETS, SolarSystem } from './scene/system';
+import { SolarSystem } from './scene/system';
 import { ReferenceFrame } from './camera/frame';
 import { OrbitControls } from './camera/orbit';
 import { TravelController } from './camera/travel';
@@ -370,6 +370,15 @@ function toggleAimLock(id: string | null): void {
 }
 
 /**
+ * Ступень множителя размеров, на которой стоит клавиша `M`.
+ *
+ * Живёт здесь, а не в `system`, потому что это память именно о нажатии: сцена
+ * знает текущий множитель, а лестница должна помнить, с какой ступени шагать
+ * дальше - в том числе после того, как ступень пришла из ссылки (#252).
+ */
+let sizeIndex = 0;
+
+/**
  * Показ видов: готового вида, события из списка, поздравления и ссылки.
  *
  * Сама логика живёт в `camera/viewPresenter` - там она проверяется юнит-тестами
@@ -400,6 +409,18 @@ const views = new ViewPresenter({
     hideHint: () => hintElement?.classList.add('hidden'),
   },
   resetExposure: (distance) => exposure.reset(distance),
+  // Множитель размеров - часть кадра (#252): читается из сцены и туда же
+  // возвращается. Возврат - без отвода камеры, в отличие от клавиши M: камера
+  // ещё не расставлена, а координаты в ссылке уже сняты при этой ступени.
+  // `sizeIndex` синхронизируется здесь же, чтобы следующее нажатие M пошло по
+  // лестнице дальше: после ×100 из ссылки к ×1000, а не с начала к ×10.
+  sizeExaggeration: () => system.getSizeExaggeration(),
+  setSizeExaggeration: (value) => {
+    const index = (SIZE_PRESETS as readonly number[]).indexOf(value);
+    if (index >= 0) sizeIndex = index;
+    system.setSizeExaggeration(value);
+    sun.setSizeExaggeration(value);
+  },
 });
 
 /**
@@ -706,8 +727,6 @@ if (hintElement) {
 /** Линии орбит перестраиваются раз в модельный год: вековой дрейф медленный. */
 const ORBIT_REBUILD_INTERVAL_DAYS = 365;
 let lastOrbitRebuildJd = clock.jd;
-
-let sizeIndex = 0;
 
 const sizeOffset = new Vector3();
 
