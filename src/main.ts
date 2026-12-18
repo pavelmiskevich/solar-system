@@ -6,7 +6,7 @@ import { DEFAULT_TIME_SCALE, SimClock, WallClockFollower } from './core/clock';
 import { FloatingOrigin } from './core/floatingOrigin';
 import { RenderLoop } from './core/loop';
 import { AdaptiveQuality } from './core/quality';
-import { Viewport } from './core/renderer';
+import { DEFAULT_FOV, Viewport } from './core/renderer';
 import { fittingWidth } from './core/inscription';
 import { decodeSceneState, encodeSceneState } from './core/sceneState';
 import { AU, DEG, dateFromJulianDay } from './core/units';
@@ -400,7 +400,18 @@ const views = new ViewPresenter({
     hideHint: () => hintElement?.classList.add('hidden'),
   },
   resetExposure: (distance) => exposure.reset(distance),
+  aspect: () => viewport.camera.aspect,
+  // Подобранное поле остаётся базовым: варп-перелёт раздвигает его от него же.
+  // Уже обычного шире его не ставят - подбор и так отвечает на вопрос, каким
+  // быть кадру, а меньше обычного сужать незачем: к обычному все привыкли.
+  setBaseFov: (fov) => {
+    viewport.baseFov = fov === null ? DEFAULT_FOV : Math.max(DEFAULT_FOV, fov);
+  },
 });
+
+// Поворот экрана и resize: кадр показанной группы взят под прежние пропорции
+// окна и обязан переставиться под новые без нового щелчка по строке.
+window.addEventListener('resize', () => views.refit());
 
 /**
  * Поздравление на экране: пока плашка открыта, его имя живёт в адресе.
