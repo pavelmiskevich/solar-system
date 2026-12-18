@@ -1,7 +1,7 @@
 import { Vector3 } from 'three';
 
 import { DEG } from '../core/units';
-import { axialTilt, equatorialBasis, tiltFrom } from '../physics/rotation';
+import { axialTilt, satelliteOrbitBasis, tiltFrom } from '../physics/rotation';
 import { orbitNormalInHost } from '../physics/satellite';
 import { bodyById, type BodyDefinition } from './bodies';
 
@@ -29,8 +29,9 @@ export interface BodyFacts {
   /** Период обращения вокруг родителя, сутки. У Солнца отсутствует. */
   orbitalPeriodDays: number | null;
   /**
-   * Период вращения вокруг оси, сутки. Отрицательный у Венеры и Урана -
-   * они вращаются в обратную сторону, и это не опечатка в данных.
+   * Период вращения вокруг оси, сутки. Отрицательный у обратных вращателей -
+   * Венеры, Урана, Тритона и спутников Урана: вокруг своего полюса МАС они
+   * идут вспять, и это не опечатка в данных.
    */
   rotationPeriodDays: number;
 }
@@ -81,7 +82,7 @@ function tiltOf(definition: BodyDefinition): number {
   const host = satellite && parent ? bodyById(parent) : undefined;
   if (!satellite || !host) return axialTilt(rotation, orbit);
 
-  const basis = equatorialBasis(host.rotation);
+  const basis = satelliteOrbitBasis(host.rotation);
   const local = orbitNormalInHost(satellite);
   const normal = new Vector3()
     .addScaledVector(basis.node, local.x)
