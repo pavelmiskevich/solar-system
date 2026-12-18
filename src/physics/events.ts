@@ -24,7 +24,9 @@ import { orbitNormalInHost, satellitePosition } from './satellite';
  *
  * Точность ограничена не поиском, а моделью: элементы JPL дают положения планет
  * с ошибкой в считанные угловые минуты, и в датах это оборачивается минутами.
- * Уточнять момент тоньше часа поэтому незачем - см. REFINE_DAYS.
+ * Уточнять момент медленных событий тоньше часа поэтому незачем - см.
+ * REFINE_DAYS. Быстрые спутниковые затмения уточняют сильнее: там час ошибки
+ * уносит тень на сотни км - см. satelliteRefineDays (#259).
  */
 
 /** Точность уточнения, сут. Час: тоньше модель всё равно не знает. */
@@ -199,7 +201,7 @@ function geocentric(id: string, jd: number): Vec {
  *
  * Сначала грубый перебор с шагом step: минимум виден по тройке соседних узлов,
  * где средний ниже обоих краёв. Затем тройка ужимается золотым сечением до
- * REFINE_DAYS.
+ * tolerance - по умолчанию до REFINE_DAYS.
  *
  * Шаг обязан быть меньше половины времени, за которое величина успевает
  * опуститься и подняться: при большем шаге минимум проскочит между узлами и
@@ -222,6 +224,7 @@ export function findMinima(
   from: number,
   to: number,
   step: number,
+  tolerance = REFINE_DAYS,
 ): number[] {
   const found: number[] = [];
   let left = f(from - step);
@@ -230,7 +233,7 @@ export function findMinima(
   for (let jd = from; jd <= to + step; jd += step) {
     const right = f(jd + step);
     if (middle < left && middle <= right) {
-      const minimum = refineMinimum(f, jd - step, jd + step);
+      const minimum = refineMinimum(f, jd - step, jd + step, tolerance);
       if (minimum >= from && minimum <= to) found.push(minimum);
     }
     left = middle;
@@ -240,8 +243,13 @@ export function findMinima(
   return found;
 }
 
-/** Золотое сечение: отрезок ужимается до REFINE_DAYS вокруг минимума. */
-function refineMinimum(f: (jd: number) => number, from: number, to: number): number {
+/** Золотое сечение: отрезок ужимается до tolerance вокруг минимума. */
+function refineMinimum(
+  f: (jd: number) => number,
+  from: number,
+  to: number,
+  tolerance: number,
+): number {
   const ratio = (Math.sqrt(5) - 1) / 2;
   let a = from;
   let b = to;
@@ -250,7 +258,7 @@ function refineMinimum(f: (jd: number) => number, from: number, to: number): num
   let fc = f(c);
   let fd = f(d);
 
-  while (b - a > REFINE_DAYS) {
+  while (b - a > tolerance) {
     if (fc < fd) {
       b = d;
       d = c;
@@ -552,6 +560,20 @@ function satelliteStep(id: string): number {
   return (bodyById(id)?.satellite?.period ?? 1) / 8;
 }
 
+/**
+ * Точность уточнения момента спутникового события, сут: 1/64 его длительности.
+ *
+ * Минимум расстояния до оси тени занимает примерно половину оборота, и у Фобоса
+ * это 3,8 часа - меньше часа, на котором останавливается общее уточнение. А ось
+ * тени бежит по диску со скоростью спутника: опоздание на полчаса уносит её на
+ * сотни км, уточнённый момент съезжает за сумму радиусов Марса и полутени, и
+ * фильтр выбрасывает реальное событие (#259). Быстрые спутники поэтому уточняют
+ * в долях их периода; медленным хватает общего часа.
+ */
+function satelliteRefineDays(id: string): number {
+  return Math.min(REFINE_DAYS, (bodyById(id)?.satellite?.period ?? 1) / 128);
+}
+
 /** Родитель спутника: на него падает тень и он её отбрасывает. */
 function hostOf(id: string): string {
   return bodyById(id)?.parent ?? '';
@@ -570,7 +592,7 @@ export function satelliteShadows(id: string, from: number, to: number): Astronom
   const host = hostOf(id);
   const distance = (jd: number) => shadowAxisDistance(id, host, jd);
 
-  return findMinima(distance, from, to, satelliteStep(id))
+  return findMinima(distance, from, to, satelliteStep(id), satelliteRefineDays(id))
     .map((jd) => ({ jd, g: eclipseGeometry(id, host, jd) }))
     .filter(({ g }) => g.distance < g.targetRadius + g.penumbra)
     .map(({ jd, g }) => ({
@@ -596,7 +618,7 @@ export function satelliteEclipses(id: string, from: number, to: number): Astrono
   const distance = (jd: number) => shadowAxisDistance(host, id, jd);
   const hostRadius = bodyById(host)?.radius ?? 1;
 
-  return findMinima(distance, from, to, satelliteStep(id))
+  return findMinima(distance, from, to, satelliteStep(id), satelliteRefineDays(id))
     .map((jd) => ({ jd, g: eclipseGeometry(host, id, jd) }))
     .filter(({ g }) => g.distance < g.penumbra + g.targetRadius)
     .map(({ jd, g }) => ({
