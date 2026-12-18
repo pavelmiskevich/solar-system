@@ -364,26 +364,27 @@ function bisect(f: (jd: number) => number, from: number, to: number, fromValue: 
  * Расстояние от центра тела до оси тени, км.
  *
  * Ось - прямая от Солнца через заслоняющее тело. Наименьшее её расстояние до
- * центра цели и есть мера затмения: меньше радиуса цели - тень попала в неё,
- * и где-то на поверхности Солнце закрыто целиком.
+ * центра цели и есть мера затмения. Если оно меньше радиуса цели, на её
+ * поверхности есть точка, где центры дисков совпадают.
  */
 function shadowAxisDistance(caster: string, target: string, jd: number): number {
-  const casterPosition = heliocentric(caster, jd);
-  const targetPosition = heliocentric(target, jd);
+  return shadowAxisProjection(heliocentric(caster, jd), heliocentric(target, jd))?.distance ?? Infinity;
+}
 
-  const axis = casterPosition;
-  const axisLength = length(axis);
-  if (axisLength === 0) return Infinity;
+/** Проекция центра планеты на ось тени. Начало отсчёта вдоль оси — спутник. */
+function shadowAxisProjection(caster: Vec, center: Vec) {
+  const sunDistance = length(caster);
+  if (sunDistance === 0) return null;
 
-  const direction = scaled(axis, 1 / axisLength);
-  const offset = sub(targetPosition, casterPosition);
+  const direction = scaled(caster, 1 / sunDistance);
+  const offset = sub(center, caster);
   const along = dot(offset, direction);
 
   // Цель перед заслоняющим телом, а не за ним: тени на ней быть не может.
-  if (along <= 0) return Infinity;
+  if (along <= 0) return null;
 
   const perpendicular = sub(offset, scaled(direction, along));
-  return length(perpendicular);
+  return { direction, along, sunDistance, distance: length(perpendicular) };
 }
 
 /**
@@ -449,31 +450,27 @@ export function solarEclipses(from: number, to: number): AstronomicalEvent[] {
       jd,
       bodies: [MOON.id, 'earth'],
       // Гамма: расстояние оси тени от центра Земли в её радиусах. Меньше
-      // единицы - ось попала в диск, и где-то Солнце закрыто целиком.
+      // единицы - ось попала в диск, затмение центральное.
       value: g.distance / g.targetRadius,
       phase: solarPhase(jd, g.distance, g.targetRadius),
     }));
 }
 
 /**
- * Точка земной поверхности ровно под осью тени: первое пересечение луча
- * «Солнце → Луна» с земной сферой со стороны Солнца. Координаты - от центра
- * Земли. До Луны отсюда на радиус Земли ближе, чем от центра, - на пограничных
- * затмениях именно это решает, увидит наблюдатель кольцо или полное
- * перекрытие.
+ * Первое пересечение оси тени со сферой за спутником. Все координаты
+ * гелиоцентрические, в километрах. Для фазы нужен радиус планеты, для
+ * камеры на той же оси к нему прибавляется высота наблюдения.
  */
-function shadowAxisSurfacePoint(toSun: Vec, toMoon: Vec, radius: number): Vec {
-  const dir = sub(toMoon, toSun);
-  const u = scaled(dir, 1 / length(dir));
+export function shadowAxisSurfacePoint(caster: Vec, center: Vec, radius: number): Vec | null {
+  const projection = shadowAxisProjection(caster, center);
+  if (!projection || projection.distance > radius) return null;
+  const { direction, along, sunDistance, distance } = projection;
 
-  // |toSun + t·u| = radius: |u| = 1, остаётся t² + 2bt + c = 0. Берём меньший
-  // корень - вход в сферу со стороны Солнца. У центрального затмения
-  // дискриминант положителен: ось уже прошла ближе радиуса к центру Земли.
-  const b = dot(toSun, u);
-  const c = dot(toSun, toSun) - radius * radius;
-  const t = -b - Math.sqrt(Math.max(b * b - c, 0));
-
-  return { x: toSun.x + u.x * t, y: toSun.y + u.y * t, z: toSun.z + u.z * t };
+  // Отсчитываем от спутника, чтобы у края диска не вычитать друг из друга
+  // квадраты почти равных расстояний до Солнца. Ближний конец хорды освещён.
+  const halfChord = Math.sqrt(radius * radius - distance * distance);
+  if (along < halfChord) return null;
+  return scaled(direction, sunDistance + along - halfChord);
 }
 
 /**
@@ -481,23 +478,19 @@ function shadowAxisSurfacePoint(toSun: Vec, toMoon: Vec, radius: number): Vec {
  * радиус Луны больше солнечного или меньше. У Луны на эллиптической орбите
  * бывает и так и так, и в этом вся разница между двумя родами затмений.
  *
- * Считается от наблюдателя на освещённой стороне, ровно под осью тени, а не
- * из центра Земли: тот же центр на радиус Земли дальше от Луны, и у
- * пограничных затмений - как 14 ноября 2031 года (ишью #260) - из центра Луна
- * едва мельче Солнца, а наблюдатель видит полное перекрытие. Шейдер затемняет
- * поверхность с той же точки, и список не должен с ним спорить. Если род
- * менялся бы вдоль полосы, событие подписывается тем, что видит наблюдатель
- * под осью в момент наибольшей фазы.
+ * Наблюдатель на дневной стороне ближе к Луне, чем центр Земли. Для затмения
+ * 14 ноября 2031 года этого хватает, чтобы Луна закрыла Солнце (#260).
+ * Если фаза меняется вдоль полосы, берём её под осью в момент максимума.
  */
 function solarPhase(jd: number, distance: number, earthRadius: number): EclipsePhase {
   if (distance >= earthRadius) return 'partial';
 
-  const toMoon = geocentric(MOON.id, jd);
-  const toSun = geocentric(SUN.id, jd);
-  const observer = shadowAxisSurfacePoint(toSun, toMoon, earthRadius);
+  const moon = heliocentric(MOON.id, jd);
+  const observer = shadowAxisSurfacePoint(moon, heliocentric('earth', jd), earthRadius);
+  if (!observer) return 'partial';
 
-  const moonAngular = (bodyById(MOON.id)?.radius ?? 0) / length(sub(toMoon, observer));
-  const sunAngular = SUN_RADIUS / length(sub(toSun, observer));
+  const moonAngular = MOON.radius / length(sub(moon, observer));
+  const sunAngular = SUN_RADIUS / length(observer);
 
   return moonAngular >= sunAngular ? 'total' : 'annular';
 }

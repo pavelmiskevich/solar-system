@@ -2,7 +2,7 @@ import { RAD, SUN_RADIUS } from '../core/units';
 import type { FreeView } from '../core/sceneState';
 import { bodyById } from '../data/bodies';
 import type { EclipticVector } from './kepler';
-import { heliocentric } from './events';
+import { heliocentric, shadowAxisSurfacePoint } from './events';
 
 /**
  * Затмение глазами наблюдателя, стоящего на планете.
@@ -73,43 +73,9 @@ export function shadowAxisGroundPoint(
   hostId: string,
   jd: number,
 ): EclipticVector | null {
-  return axisSurfacePoint(satelliteId, hostId, jd, 0);
-}
-
-/**
- * Ближайшая к Солнцу точка пересечения оси тени со сферой заданного радиуса.
- *
- * Радиус задают высотой над поверхностью: 0 - сама точка входа оси в планету,
- * `OBSERVER_ALTITUDE_KM` - где встанет камера. Общая функция, чтобы наблюдатель
- * и точка на карте стояли на одной оси, а не разъезжались по разным расчётам.
- */
-function axisSurfacePoint(
-  satelliteId: string,
-  hostId: string,
-  jd: number,
-  altitude: number,
-): EclipticVector | null {
   const host = bodyById(hostId);
   if (!host) return null;
-
-  const satellite = heliocentric(satelliteId, jd);
-  const center = heliocentric(hostId, jd);
-
-  // Ось тени: единичный вектор от Солнца (он в начале координат) к спутнику.
-  const axisLength = length(satellite) || 1;
-  const a = { x: satellite.x / axisLength, y: satellite.y / axisLength, z: satellite.z / axisLength };
-
-  // Пересечение прямой a·t с центром в начале координат и сферой радиуса R+h
-  // вокруг планеты: |a·t - center| = R+h. Квадратное по t; берём меньший корень
-  // - ближнюю к Солнцу точку входа. Дискриминант меньше нуля значит «ось мимо».
-  const radius = host.radius + altitude;
-  const along = center.x * a.x + center.y * a.y + center.z * a.z;
-  const centerSquare = center.x * center.x + center.y * center.y + center.z * center.z;
-  const discriminant = along * along - (centerSquare - radius * radius);
-  if (discriminant < 0) return null;
-
-  const t = along - Math.sqrt(discriminant);
-  return { x: a.x * t, y: a.y * t, z: a.z * t };
+  return shadowAxisSurfacePoint(heliocentric(satelliteId, jd), heliocentric(hostId, jd), host.radius);
 }
 
 /** Угловой радиус тела, видимый с расстояния distance, градусы. */
@@ -130,16 +96,16 @@ export function surfaceEclipse(
   hostId: string,
   jd: number,
 ): SurfaceEclipse | null {
-  const ground = shadowAxisGroundPoint(satelliteId, hostId, jd);
-  if (!ground) return null;
-  const observer = axisSurfacePoint(satelliteId, hostId, jd, OBSERVER_ALTITUDE_KM);
-  if (!observer) return null;
-
   const host = bodyById(hostId);
   const satellite = bodyById(satelliteId);
   if (!host || !satellite) return null;
 
   const satellitePosition = heliocentric(satelliteId, jd);
+  const center = heliocentric(hostId, jd);
+  const ground = shadowAxisSurfacePoint(satellitePosition, center, host.radius);
+  if (!ground) return null;
+  const observer = shadowAxisSurfacePoint(satellitePosition, center, host.radius + OBSERVER_ALTITUDE_KM);
+  if (!observer) return null;
 
   // Расстояния от наблюдателя до светил и направления на них.
   const toSunLength = length(observer) || 1;
@@ -156,7 +122,6 @@ export function surfaceEclipse(
 
   // Местная вертикаль идёт от центра планеты к наблюдателю. Вектор от камеры
   // к точке входа тени всегда направлен вдоль оси, прямо от Солнца.
-  const center = heliocentric(hostId, jd);
   const up = { x: observer.x - center.x, y: observer.y - center.y, z: observer.z - center.z };
   const upLength = length(up) || 1;
   const zenithCos = (up.x * toSun.x + up.y * toSun.y + up.z * toSun.z) / upLength;
