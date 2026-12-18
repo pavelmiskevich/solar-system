@@ -161,4 +161,62 @@ describe('попадание по видимому краю тела', () => {
 
     expect(hit?.candidate.id).toBe('earth');
   });
+
+  it('щелчок в 500 пикселях от центра Земли в 1.5 радиуса попадает по ней', () => {
+    // Точка (140, 300) из задачи #256: луч через неё проходит через Землю на
+    // 0.983 её радиуса, то есть сквозь планету. Перевод касательной в пиксели
+    // дугой давал радиус выбора 456 пикселей против честных 515, и точка
+    // попадала в разрыв: подсветки нет, щелчок захватывает мышь.
+    const earth = body('earth', [0, 0, -EARTH * 1.5], EARTH);
+
+    const hit = pickBody(140, 300, [earth], closeCamera(), CLOSE_WIDTH, CLOSE_HEIGHT);
+
+    expect(hit?.candidate.id).toBe('earth');
+  });
+
+  it('щелчок в 440 пикселях от центра Земли в 1.5 радиуса попадает по ней', () => {
+    // Контрольная точка (200, 300) из той же задачи - она попадала и раньше.
+    const earth = body('earth', [0, 0, -EARTH * 1.5], EARTH);
+
+    const hit = pickBody(200, 300, [earth], closeCamera(), CLOSE_WIDTH, CLOSE_HEIGHT);
+
+    expect(hit?.candidate.id).toBe('earth');
+  });
+
+  it('точка в 530 пикселях от центра Земли в 1.5 радиуса лежит за диском', () => {
+    // Контрольная точка (110, 300): луч проходит в 1.015 радиуса от центра,
+    // за касательной. Исправление не должно захватывать и небо вокруг шара.
+    const earth = body('earth', [0, 0, -EARTH * 1.5], EARTH);
+
+    const hit = pickBody(110, 300, [earth], closeCamera(), CLOSE_WIDTH, CLOSE_HEIGHT);
+
+    expect(hit).toBeNull();
+  });
+
+  it('вне оптической оси луч попадает и в дальний край наклонного диска', () => {
+    // Земля в 3 радиуса под 25° к оси взгляда. Её центр проецируется в 909
+    // пикселей, а видимый диск - уже не круг, а эллипс: ближний к середине
+    // кадра край в 213 пикселях от центра, дальний - в 297. Круг радиуса
+    // касательной (212 пикселей) дальний край не накрывал, и точка
+    // (1160, 300) промахивалась, хотя луч идёт сквозь Землю на 0.88 радиуса.
+    const distance = EARTH * 3;
+    const tilt = (25 * Math.PI) / 180;
+    const earth = body('earth', [distance * Math.sin(tilt), 0, -distance * Math.cos(tilt)], EARTH);
+
+    const hit = pickBody(1160, 300, [earth], closeCamera(), CLOSE_WIDTH, CLOSE_HEIGHT);
+
+    expect(hit?.candidate.id).toBe('earth');
+  });
+
+  it('точка за дальним краем наклонного диска не выбирается', () => {
+    // Та же наклонная Земля, но (1225, 300) - за касательной: луч проходит в
+    // 1.047 радиуса от центра. За краем эллипса должно оставаться небо.
+    const distance = EARTH * 3;
+    const tilt = (25 * Math.PI) / 180;
+    const earth = body('earth', [distance * Math.sin(tilt), 0, -distance * Math.cos(tilt)], EARTH);
+
+    const hit = pickBody(1225, 300, [earth], closeCamera(), CLOSE_WIDTH, CLOSE_HEIGHT);
+
+    expect(hit).toBeNull();
+  });
 });
