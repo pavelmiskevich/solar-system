@@ -78,17 +78,23 @@ export function slerpDirection(from: Vector3, to: Vector3, t: number, out = new 
   // Почти сонаправленные векторы: дуга вырождается, обычная интерполяция точнее.
   if (dot > 0.9995) return out.copy(from).lerp(to, t).normalize();
 
-  // Противоположные: дуга не определена, любая плоскость годится - берём любую
-  // перпендикулярную ось, иначе результат зависел бы от ошибок округления.
-  if (dot < -0.9995) {
+  const angle = Math.acos(dot);
+  const sin = Math.sin(angle);
+
+  // Дуга не определена только у ровно противоположных векторов - для них берём
+  // любую перпендикулярную ось, иначе результат зависел бы от ошибок округления.
+  // Раньше в эту ветвь попадали и все «почти» противоположные, и поворот на π
+  // приводил при t = 1 к −from вместо to: камера промахивалась мимо заданного
+  // вида на фактическую разницу углов - три радиуса Земли и один градус это
+  // 334 км (#258). Теперь же, пока синус не нулевой, считаются фактические
+  // плоскость и угол: прибытие точное, последние шаги непрерывны.
+  if (sin < 1e-9) {
     perpendicular.set(1, 0, 0);
     if (Math.abs(from.x) > 0.9) perpendicular.set(0, 1, 0);
     perpendicular.crossVectors(from, perpendicular).normalize();
     return out.copy(from).applyAxisAngle(perpendicular, Math.PI * clamp(t, 0, 1));
   }
 
-  const angle = Math.acos(dot);
-  const sin = Math.sin(angle);
   const a = Math.sin((1 - t) * angle) / sin;
   const b = Math.sin(t * angle) / sin;
 
