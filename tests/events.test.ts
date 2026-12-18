@@ -22,6 +22,7 @@ import {
   inSeason,
   satelliteEclipses,
   satelliteShadows,
+  shadowAxisSurfacePoint,
   solarEclipses,
   transits,
 } from '../src/physics/events';
@@ -229,6 +230,24 @@ describe('событие, до которого осталось меньше ш
   });
 });
 
+describe('пересечение оси тени с поверхностью', () => {
+  const caster = { x: 150_000_000, y: 0, z: 0 };
+
+  it('при смещении оси берётся ближний к Солнцу конец хорды', () => {
+    // Треугольник 3–4–5. Вычитание квадратов расстояний до Солнца
+    // на такой шкале уже теряет точность.
+    const center = { x: caster.x + 100, y: 3, z: 0 };
+    const point = shadowAxisSurfacePoint(caster, center, 5);
+    expect(point).toEqual({ x: center.x - 4, y: 0, z: 0 });
+    expect(shadowAxisSurfacePoint(caster, center, 2.99)).toBeNull();
+  });
+
+  it('за планетой спутник не отбрасывает на неё тень', () => {
+    const center = { x: caster.x - 100, y: 0, z: 0 };
+    expect(shadowAxisSurfacePoint(caster, center, 5)).toBeNull();
+  });
+});
+
 describe('солнечные затмения', () => {
   it('двенадцатого августа 2026 года, с точностью до часа', () => {
     const found = solarEclipses(jd('2026-08-01T00:00:00Z'), jd('2026-09-01T00:00:00Z'));
@@ -259,7 +278,10 @@ describe('солнечные затмения', () => {
   });
 
   it('кольцеобразное отличается от полного размером Луны, а не глубиной', () => {
-    const annular = solarEclipses(jd('2027-01-01T00:00:00Z'), jd('2027-04-01T00:00:00Z'))[0]!;
+    const february = solarEclipses(jd('2027-01-01T00:00:00Z'), jd('2027-04-01T00:00:00Z'));
+    expect(february).toHaveLength(1);
+    const annular = february[0]!;
+    expect(iso(annular.jd).slice(0, 10)).toBe('2027-02-06');
     const total = solarEclipses(jd('2027-07-01T00:00:00Z'), jd('2027-10-01T00:00:00Z'))[0]!;
 
     // Оба центральные - ось тени проходит близко к центру Земли, - и всё же
@@ -268,6 +290,28 @@ describe('солнечные затмения', () => {
     expect(total.value).toBeLessThan(1);
     expect(annular.phase).toBe('annular');
     expect(total.phase).toBe('total');
+  });
+
+  it('14 ноября 2031 года наблюдатель под осью видит полное затмение', () => {
+    // Из центра Земли Луна в модели чуть мельче Солнца, а с дневной стороны
+    // под осью тени уже закрывает его целиком (#260).
+    const found = solarEclipses(jd('2031-11-01T00:00:00Z'), jd('2031-12-01T00:00:00Z'));
+
+    expect(found).toHaveLength(1);
+    expect(iso(found[0]!.jd).slice(0, 10)).toBe('2031-11-14');
+    expect(found[0]!.value).toBeLessThan(1); // центральное: ось попала в диск
+    expect(found[0]!.phase).toBe('total');
+  });
+
+  it('в частном затмении ось не касается поверхности - фаза остаётся частной', () => {
+    // Двадцать девятого марта 2025 года ось тени проходит мимо земного диска
+    // (гамма 1,053): центральной точки на поверхности нет, сравнивать нечего,
+    // и род не пересматривается.
+    const found = solarEclipses(jd('2025-03-01T00:00:00Z'), jd('2025-04-01T00:00:00Z'));
+
+    expect(found).toHaveLength(1);
+    expect(found[0]!.value).toBeGreaterThan(1);
+    expect(found[0]!.phase).toBe('partial');
   });
 });
 
