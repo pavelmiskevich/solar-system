@@ -241,7 +241,7 @@ describe('начало перелёта после смены даты', () => {
   const EARTH_AFTER = earthOn(223);
   /** Камера в 3.4 радиуса от Солнца - вид «Солнце» из репродукции. */
   const atSun = () => new Vector3(0, 0, 3.4 * 696000);
-  const ARRIVAL = { direction: new Vector3(0, 1, 0), distance: EARTH_RADIUS * 3.4 };
+  const ARRIVAL = { direction: new Vector3(0, 1, 0), distanceInRadii: 3.4 };
 
   const flightAt = (position: Vector3) => {
     const flight = new FlightControls(listeners as unknown as HTMLElement);
@@ -273,7 +273,9 @@ describe('начало перелёта после смены даты', () => {
     earth.worldPosition.copy(EARTH_AFTER);
     for (let frame = 0; travel.isActive && frame < 1000; frame += 1) travel.update(1 / 60, flight, SUN);
 
-    const arrival = earth.worldPosition.clone().addScaledVector(ARRIVAL.direction, ARRIVAL.distance);
+    const arrival = earth.worldPosition
+      .clone()
+      .addScaledVector(ARRIVAL.direction, ARRIVAL.distanceInRadii * EARTH_RADIUS);
     expect(travel.isActive).toBe(false);
     expect(flight.worldPosition.distanceTo(arrival)).toBeLessThan(1);
   });
@@ -298,6 +300,107 @@ describe('начало перелёта после смены даты', () => {
     }
 
     expect(travel.isActive).toBe(false);
-    expect(before).toBeCloseTo(ARRIVAL.distance, 0);
+    expect(before).toBeCloseTo(ARRIVAL.distanceInRadii * EARTH_RADIUS, 0);
+  });
+});
+
+/**
+ * Дистанция прибытия заданного вида и радиус цели (#251).
+ *
+ * Клавиша M во время перелёта меняет видимый радиус тела, а готовый вид
+ * приносил дистанцию уже переведённой в километры - один раз, на старте.
+ * После ×10 точка прибытия оказывалась на 0,3 нового радиуса, и камера
+ * прилетала под поверхность. Теперь дистанция хранится в радиусах и
+ * перемножается с радиусом цели каждый кадр - в обе стороны перемножения.
+ */
+describe('перелёт к заданному виду при смене масштаба в пути', () => {
+  /**
+   * Заглушки на события. Полёт при создании подписывается на мышь и клавиатуру,
+   * а больше ничего от страницы не берёт: здесь проверяется его математика.
+   */
+  const listeners = { addEventListener() {}, removeEventListener() {} };
+  Object.assign(globalThis, { document: listeners, window: listeners });
+
+  const SUN = new Vector3(0, 0, 0);
+  const EARTH_RADIUS = 6371;
+  const EARTH_POSITION = new Vector3(1.496e8, 0, 0);
+  /** Направление прибытия готового вида - одно и то же во всех трёх проверках. */
+  const DIRECTION = new Vector3(0, 1, 0);
+  /** Вид в три радиуса - как в «Солнечном затмении» из репродукции. */
+  const VIEW_RADII = 3;
+
+  const flightAt = (position: Vector3) => {
+    const flight = new FlightControls(listeners as unknown as HTMLElement);
+    flight.worldPosition.copy(position);
+    return flight;
+  };
+
+  /**
+   * Перелёт с готовым видом, в котором на `switchFrame`-м кадре зритель
+   * меняет множитель размеров: радиус цели становится `endScale`-м.
+   */
+  function flyWithScaleSwitch(startScale: number, endScale: number, switchFrame: number) {
+    const earth = {
+      id: 'earth',
+      name: 'earth',
+      worldPosition: EARTH_POSITION.clone(),
+      radius: EARTH_RADIUS * startScale,
+    };
+    const travel = new TravelController();
+    const flight = flightAt(EARTH_POSITION.clone().add(new Vector3(-2e8, 0, -2e8)));
+
+    travel.start(earth, flight.worldPosition, SUN, { direction: DIRECTION, distanceInRadii: VIEW_RADII });
+    for (let frame = 0; frame < switchFrame && travel.isActive; frame += 1) {
+      travel.update(1 / 60, flight, SUN);
+    }
+    earth.radius = EARTH_RADIUS * endScale;
+    for (let frame = 0; travel.isActive && frame < 1000; frame += 1) {
+      travel.update(1 / 60, flight, SUN);
+    }
+    return { earth, flight, travel };
+  }
+
+  it('×1 → ×10 в пути: прибытие на заданные 3 радиуса, а не на 0,3', () => {
+    const { earth, flight, travel } = flyWithScaleSwitch(1, 10, 30);
+
+    expect(travel.isActive).toBe(false);
+    const distance = earth.worldPosition.distanceTo(flight.worldPosition);
+    // До правки здесь было 0,3 нового радиуса: камера под поверхностью.
+    expect(distance / (VIEW_RADII * EARTH_RADIUS * 10)).toBeCloseTo(1, 6);
+    // Заданный угол прибытия держится и при перемножении.
+    const arrived = flight.worldPosition.clone().sub(earth.worldPosition).normalize();
+    expect(arrived.angleTo(DIRECTION)).toBeLessThan(1e-6);
+  });
+
+  it('×10 → ×1 в пути: прибытие тоже на заданные 3 радиуса', () => {
+    const { earth, flight, travel } = flyWithScaleSwitch(10, 1, 30);
+
+    expect(travel.isActive).toBe(false);
+    const distance = earth.worldPosition.distanceTo(flight.worldPosition);
+    expect(distance / (VIEW_RADII * EARTH_RADIUS)).toBeCloseTo(1, 6);
+    const arrived = flight.worldPosition.clone().sub(earth.worldPosition).normalize();
+    expect(arrived.angleTo(DIRECTION)).toBeLessThan(1e-6);
+  });
+
+  it('обычный перелёт: радиус цели в пути читается заново, как читался', () => {
+    // Без заданной точки прибытия правило «3,4 радиуса» снималось каждый кадр
+    // и прежде - проверка фиксирует это, чтобы правка её не задела.
+    const earth = {
+      id: 'earth',
+      name: 'earth',
+      worldPosition: EARTH_POSITION.clone(),
+      radius: EARTH_RADIUS,
+    };
+    const travel = new TravelController();
+    const flight = flightAt(EARTH_POSITION.clone().add(new Vector3(-2e8, 0, -2e8)));
+
+    travel.start(earth, flight.worldPosition, SUN);
+    for (let frame = 0; frame < 30 && travel.isActive; frame += 1) travel.update(1 / 60, flight, SUN);
+    earth.radius = EARTH_RADIUS * 10;
+    for (let frame = 0; travel.isActive && frame < 1000; frame += 1) travel.update(1 / 60, flight, SUN);
+
+    expect(travel.isActive).toBe(false);
+    const distance = earth.worldPosition.distanceTo(flight.worldPosition);
+    expect(distance / (3.4 * EARTH_RADIUS * 10)).toBeCloseTo(1, 6);
   });
 });

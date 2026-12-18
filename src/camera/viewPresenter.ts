@@ -283,7 +283,9 @@ export class ViewPresenter {
     aim.release();
     travel.start(target, flight.worldPosition, this.deps.sunPosition, {
       direction: directionFromAngles(state.view.azimuth, state.view.elevation, this.offset),
-      distance: state.view.radii * Math.max(target.radius, 1e-6),
+      // В радиусах, а не в километрах: масштаб могут сменить в середине
+      // перелёта, и прилететь надо на свои радиусы текущего размера (#251).
+      distanceInRadii: state.view.radii,
     });
 
     this.deps.selection.setBody(target.id);
