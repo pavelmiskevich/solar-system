@@ -65,41 +65,51 @@ export function interpolateDistance(from: number, to: number, s: number): number
   return Math.exp(a + (b - a) * clamp(s, 0, 1));
 }
 
+// Вспомогательные векторы одного вызова: на каждый кадр перелёта по дуге.
+const axis = new Vector3();
+const perpendicular = new Vector3();
+
 /**
  * Поворот направления по кратчайшей дуге.
  *
  * Обычная интерполяция векторов провисает внутрь: на противоположных
  * направлениях длина обращается в ноль, и камера на середине пути оказывается
  * внутри планеты. Поворот по дуге сохраняет длину и идёт вокруг цели.
+ *
+ * Дуга берётся в плоскости обоих направлений и на фактический между ними угол.
+ * Поворот на π вокруг любой перпендикулярной оси, как было раньше, годится
+ * только при строго противоположных векторах: при 179° он приводил в `-from`,
+ * то есть на недостающий до 180° градус мимо заданного вида (#258).
+ *
+ * Оба направления считаются единичными - единственный вызов передаёт
+ * нормализованные векторы; порог вырожденности меряется по их векторному
+ * произведению и на неединичных входах менялся бы вместе с длинами.
  */
 export function slerpDirection(from: Vector3, to: Vector3, t: number, out = new Vector3()): Vector3 {
   const dot = clamp(from.dot(to), -1, 1);
 
   // Почти сонаправленные векторы: дуга вырождается, обычная интерполяция точнее.
-  if (dot > 0.9995) return out.copy(from).lerp(to, t).normalize();
-
-  // Противоположные: дуга не определена, любая плоскость годится - берём любую
-  // перпендикулярную ось, иначе результат зависел бы от ошибок округления.
-  if (dot < -0.9995) {
-    perpendicular.set(1, 0, 0);
-    if (Math.abs(from.x) > 0.9) perpendicular.set(0, 1, 0);
-    perpendicular.crossVectors(from, perpendicular).normalize();
-    return out.copy(from).applyAxisAngle(perpendicular, Math.PI * clamp(t, 0, 1));
-  }
+  if (dot > 0.9995) return out.copy(from).lerp(to, clamp(t, 0, 1)).normalize();
 
   const angle = Math.acos(dot);
-  const sin = Math.sin(angle);
-  const a = Math.sin((1 - t) * angle) / sin;
-  const b = Math.sin(t * angle) / sin;
 
-  return out.set(
-    from.x * a + to.x * b,
-    from.y * a + to.y * b,
-    from.z * a + to.z * b,
-  ).normalize();
+  // Ось - нормаль плоскости, в которой лежат оба направления. Малое векторное
+  // произведение ещё не вырожденность: при 179° оно равно sin 179° = 0.017,
+  // абсолютная ошибка в нём - единицы эпсилон double, и после нормализации
+  // относительная ошибка оси остаётся порядка машинной точности.
+  const cross = axis.crossVectors(from, to).length();
+  if (cross < 1e-9) {
+    // Строго противоположные: плоскость не определена, любая перпендикулярная
+    // ось годится одинаково - иначе результат зависел бы от ошибок округления.
+    perpendicular.set(1, 0, 0);
+    if (Math.abs(from.x) > 0.9) perpendicular.set(0, 1, 0);
+    axis.crossVectors(from, perpendicular).normalize();
+  } else {
+    axis.divideScalar(cross);
+  }
+
+  return out.copy(from).applyAxisAngle(axis, angle * clamp(t, 0, 1)).normalize();
 }
-
-const perpendicular = new Vector3();
 
 /**
  * Куда встать у цели: направление от её центра и расстояние, км.

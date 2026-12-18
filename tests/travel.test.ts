@@ -12,6 +12,8 @@ import {
 import { pickBody, type PickCandidate } from '../src/ui/picking';
 import { AU } from '../src/core/units';
 
+const DEG = Math.PI / 180;
+
 describe('travelDuration', () => {
   it('короткий прыжок укладывается в нижнюю границу', () => {
     // От Земли к Луне: сближение всего в два порядка.
@@ -109,6 +111,84 @@ describe('slerpDirection', () => {
 
     expect(middle.length()).toBeCloseTo(1, 9);
     expect(Math.abs(middle.dot(from))).toBeLessThan(1e-6);
+  });
+
+  /**
+   * Почти противоположные направления (#258).
+   *
+   * Для скалярного произведения ниже -0,9995 поворот брался ровно на π·t вокруг
+   * любой перпендикулярной оси, значит на t = 1 выходило `-from`. Когда угол не
+   * 180°, а 179°, камера приходила на целый градус мимо заданного вида - 334 км
+   * на трёх радиусах Земли - и оставалась там после конца перелёта.
+   */
+  it('прибытие точное при 178°, 179°, 179.9°, 180° и 180.000001°', () => {
+    // 178° - обычная ветка (dot = -0.99939), 179° и выше - прежняя ветка π·t;
+    // 180.000001° - уже за точным 180°, обычная ветка с отсечкой скалярного
+    // произведения от -1, плоскость при этом всё ещё определена.
+    for (const deg of [178, 179, 179.9, 179.999999, 180, 180.000001]) {
+      const from = new Vector3(1, 0, 0);
+      const to = new Vector3(Math.cos(deg * DEG), Math.sin(deg * DEG), 0);
+
+      expect(slerpDirection(from, to, 1).angleTo(to), `${deg}°`).toBeLessThan(1e-9);
+    }
+  });
+
+  it('учитывается фактическая плоскость, а не любая перпендикулярная ось', () => {
+    // Векторы не лежат в одной координатной плоскости, и произвольная ось
+    // уводила середину дуги в сторону. Для равных по длине векторов середина
+    // дуги - нормированная сумма: она лежит в их плоскости и равноудалена от
+    // концов, и ни та, ни другая проверка из формулы поворота не следует.
+    const from = new Vector3(1, 0, 0);
+    const to = new Vector3(-1, 0.01, 0.02).normalize();
+    const middle = slerpDirection(from, to, 0.5);
+
+    expect(middle.distanceTo(from.clone().add(to).normalize())).toBeLessThan(1e-9);
+    expect(middle.angleTo(from)).toBeCloseTo(middle.angleTo(to), 9);
+  });
+
+  it('длины единичны, а шаги вдоль дуги равномерны и у порога тоже', () => {
+    const STEPS = 240;
+
+    for (const deg of [178, 179, 179.9, 180, 180.000001]) {
+      const from = new Vector3(1, 0, 0);
+      const to = new Vector3(Math.cos(deg * DEG), Math.sin(deg * DEG), 0.01).normalize();
+      const whole = from.angleTo(to);
+
+      let previous: Vector3 | null = null;
+      for (let i = 0; i <= STEPS; i += 1) {
+        const step = slerpDirection(from, to, i / STEPS);
+
+        // Длина важнее всего: с ней на середине пути камера оказывалась бы
+        // внутри планеты.
+        expect(Math.abs(step.length() - 1), `${deg}°`).toBeLessThan(1e-9);
+        if (previous) {
+          // Ход по дуге равномерный, и скачок у порога было бы видно как рывок
+          // камеры на последнем кадре перелёта.
+          expect(step.angleTo(previous), `${deg}°`).toBeLessThanOrEqual((whole / STEPS) * 1.000001);
+        }
+        previous = step.clone();
+      }
+    }
+
+    // Отдельно точно противоположные без тангажа: только они попадают в
+    // вырожденную ветку, где ход π·t равномерен по построению.
+    const anti = slerpDirection(new Vector3(1, 0, 0), new Vector3(-1, 0, 0), 0.5);
+    expect(anti.length()).toBeCloseTo(1, 9);
+    expect(Math.abs(anti.dot(new Vector3(1, 0, 0)))).toBeLessThan(1e-6);
+  });
+
+  it('значения t вне 0…1 стоят на конце дуги, а не разворачиваются назад', () => {
+    // Кадр перелёта считает t из easeInOut и всегда попадает в 0…1, но функция
+    // экспортируется: вне отрезка она обязана держать конец дуги. Без
+    // ограничения интерполяция при t < 0 разворачивалась от from прочь -
+    // направление выходило противоположным, при единичной длине.
+    for (const deg of [0.0001, 60, 179, 180]) {
+      const from = new Vector3(1, 0, 0);
+      const to = new Vector3(Math.cos(deg * DEG), Math.sin(deg * DEG), 0);
+
+      expect(slerpDirection(from, to, -0.5).distanceTo(from), `${deg}°`).toBeLessThan(1e-9);
+      expect(slerpDirection(from, to, 1.5).distanceTo(to), `${deg}°`).toBeLessThan(1e-9);
+    }
   });
 });
 
@@ -299,5 +379,69 @@ describe('начало перелёта после смены даты', () => {
 
     expect(travel.isActive).toBe(false);
     expect(before).toBeCloseTo(ARRIVAL.distance, 0);
+  });
+});
+
+/**
+ * Перелёт на почти противоположную сторону (#258).
+ *
+ * Готовый вид «солнечное затмение» ставит камеру с азимутом -115° и высотой 64°,
+ * а стартует она с азимута 65° и высоты -63°. Между этими направлениями 179°, а
+ * не 180°, и поворот на π вместо фактического угла означал прийти на 1° мимо
+ * заданного вида: высота оставалась 63°, промах - 334 км при трёх радиусах.
+ */
+describe('перелёт на почти противоположную сторону', () => {
+  const listeners = { addEventListener() {}, removeEventListener() {} };
+  Object.assign(globalThis, { document: listeners, window: listeners });
+
+  const RADIUS = 6378.137;
+  const BODY = new Vector3(150000000, 0, 0);
+  const SUN = new Vector3(0, 0, 0);
+  const DISTANCE = 3 * RADIUS;
+  const START = { azimuth: 65, elevation: -63 };
+  const FINISH = { azimuth: -115, elevation: 64 };
+
+  /** Направление по азимуту и высоте - та же формула, что у готовых видов. */
+  const direction = (azimuth: number, elevation: number) =>
+    new Vector3(
+      Math.sin(azimuth * DEG) * Math.cos(elevation * DEG),
+      Math.sin(elevation * DEG),
+      Math.cos(azimuth * DEG) * Math.cos(elevation * DEG),
+    );
+
+  const flightAt = (position: Vector3) => {
+    const flight = new FlightControls(listeners as unknown as HTMLElement);
+    flight.worldPosition.copy(position);
+    return flight;
+  };
+
+  const target = () => ({ id: 'earth', name: 'Земля', worldPosition: BODY.clone(), radius: RADIUS });
+
+  it('между началом и заданным видом 179°, а не 180°', () => {
+    // Ровно этот градус и теряла ветка, которая поворачивает на π.
+    const angle = direction(START.azimuth, START.elevation).angleTo(
+      direction(FINISH.azimuth, FINISH.elevation),
+    );
+    expect(angle / DEG).toBeCloseTo(179, 6);
+  });
+
+  it('камера приходит в заданный вид, а не в противоположную ему точку', () => {
+    const travel = new TravelController();
+    const flight = flightAt(
+      BODY.clone().addScaledVector(direction(START.azimuth, START.elevation), DISTANCE),
+    );
+    const arrival = { direction: direction(FINISH.azimuth, FINISH.elevation), distance: DISTANCE };
+
+    travel.start(target(), flight.worldPosition, SUN, arrival);
+    for (let frame = 0; travel.isActive && frame < 1000; frame += 1) {
+      travel.update(1 / 60, flight, SUN);
+    }
+
+    const offset = flight.worldPosition.clone().sub(BODY);
+    expect(travel.isActive).toBe(false);
+    // Азимут (-115 = 65 - 180) старый код угадывал, а высоту недобирал до 64°.
+    expect(Math.atan2(offset.x, offset.z) / DEG).toBeCloseTo(FINISH.azimuth, 6);
+    expect(Math.asin(offset.y / offset.length()) / DEG).toBeCloseTo(FINISH.elevation, 6);
+    expect(offset.length()).toBeCloseTo(DISTANCE, 3);
   });
 });
