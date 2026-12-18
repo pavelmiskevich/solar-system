@@ -202,10 +202,18 @@ describe('остальные роды событий', () => {
   it('летят к телу, как летели: их виды эта постановка не касается', () => {
     const eclipse = solarEclipses(jd('2026-02-01T00:00:00Z'), jd('2026-03-01T00:00:00Z'))[0]!;
     const opposition = oppositions('mars', jd('2027-01-01T00:00:00Z'), jd('2027-12-31T00:00:00Z'))[0]!;
-    const ioShadow = satelliteShadows('io', jd('2026-11-27T00:00:00Z'), jd('2026-11-30T00:00:00Z'))[0]!;
 
-    for (const event of [eclipse, opposition, ioShadow]) {
+    for (const event of [eclipse, opposition]) {
       expect(describeEvent(event).state.view.kind, event.kind).toBe('body');
     }
+  });
+
+  it('тень спутника больше не летит к телу: она ставит наблюдателя на планету', () => {
+    // Прежний вид показывал пятно снаружи, со стороны Солнца. Теперь тень
+    // спутника ведёт на саму планету, под ось тени, и это свободный вид;
+    // наружу она уходит только когда ось проходит мимо диска (частная тень) -
+    // встать там некуда.
+    const ioShadow = satelliteShadows('io', jd('2026-11-27T00:00:00Z'), jd('2026-11-30T00:00:00Z'))[0]!;
+    expect(describeEvent(ioShadow).state.view.kind).toBe('free');
   });
 });

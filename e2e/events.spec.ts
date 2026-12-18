@@ -1,11 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import {
+  distanceInRadii,
   EVENT_ROWS_TIMEOUT_MS,
   expectNoErrors,
   frameLight,
   openScene,
   waitForArrival,
+  waitForFrames,
 } from './helpers';
 
 /**
@@ -372,30 +374,49 @@ test.describe('ближайшие события', () => {
     expectNoErrors(errors);
   });
 
-  test('переход к тени Ио приводит к Юпитеру, и тень на облаках видна (#69)', async ({
-    page,
-  }) => {
-    const errors = await openScene(page);
+  test('частная тень Деймоса открывает внешний вид Марса', async ({ page }) => {
+    const errors = await openScene(page, { url: '/?d=2026-01-04T00:00:00Z&p=1&lang=ru' });
     await page.keyboard.press('KeyE');
-    await expect(page.locator(panel).first()).toBeVisible({ timeout: EVENT_ROWS_TIMEOUT_MS });
+    const row = page.locator('[data-event^="satellite-shadow-deimos-mars-2026-01-04"]');
+    await expect(row).toContainText('Вид снаружи', { timeout: EVENT_ROWS_TIMEOUT_MS });
+    await row.click();
+    await waitForArrival(page, 'mars');
+    expect(await distanceInRadii(page, 'mars')).toBeCloseTo(3, 2);
+    expectNoErrors(errors);
+  });
 
-    // Ио проходит тенью по Юпитеру каждые 42 часа, и ближайшее прохождение
-    // в списке есть всегда - по одному от каждого спутника.
-    const io = page.locator('[data-event^="satellite-shadow-io-jupiter"]');
-    await expect(io).toHaveCount(1);
+  test('центральная тень Ио открывает вид на Солнце у поверхности Юпитера', async ({ page }) => {
+    const errors = await openScene(page, { url: '/?d=2026-08-13T00:00:00Z&p=1&lang=ru' });
+    await page.keyboard.press('KeyE');
+    const io = page.locator('[data-event^="satellite-shadow-io-jupiter-2026-08-13"]');
+    await expect(io).toBeVisible({ timeout: EVENT_ROWS_TIMEOUT_MS });
     await expect(io.locator('.name')).toHaveText('Тень Ио на Юпитере');
+    await expect(io).not.toContainText('Вид снаружи');
     await io.click();
 
     await expect(page.locator(aside)).toHaveClass(/closed/);
-    await waitForArrival(page, 'jupiter');
+    await waitForFrames(page, 3);
+    const distance = await distanceInRadii(page, 'jupiter');
+    expect(distance).toBeGreaterThan(1);
+    expect(distance).toBeLessThan(1.1);
 
-    // Камера подведена со стороны Ио, и тень лежит у середины диска. Клетка
-    // мелкая, как в проверке тени Ио в eclipse.spec.ts: пятно занимает около
-    // десяти пикселей.
-    await page.waitForTimeout(2500);
-    const light = await frameLight(page, 0.12, 6);
-    expect(light.median, 'облака вокруг пятна освещены').toBeGreaterThan(60);
-    expect(light.min, 'на облаках нет тени').toBeLessThan(light.median * 0.3);
+    // Взгляд с дневной стороны. Пятно на облаках при взгляде снаружи
+    // проверяет eclipse.spec.ts, а здесь диск Ио должен закрывать Солнце.
+    const angles = await page.evaluate(() => {
+      const { flight, sun, system, viewport } = window.sim;
+      const p = flight.worldPosition;
+      const forward = viewport.camera.getWorldDirection(p.clone());
+      const toSun = sun.worldPosition.clone().sub(p);
+      const toIo = system.find('io').worldPosition.clone().sub(p);
+      return {
+        aim: forward.angleTo(toSun),
+        separation: toSun.angleTo(toIo),
+        sunRadius: Math.asin(sun.visualRadius / toSun.length()),
+        ioRadius: Math.asin(system.find('io').visualRadius / toIo.length()),
+      };
+    });
+    expect(angles.aim).toBeLessThan(angles.sunRadius);
+    expect(angles.separation + angles.sunRadius).toBeLessThan(angles.ioRadius);
 
     expectNoErrors(errors);
   });

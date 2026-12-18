@@ -19,6 +19,10 @@ describe('готовые виды', () => {
 
   it('ведут к тому телу, которое названо в самом виде', () => {
     for (const scenario of SCENARIOS) {
+      // У вида с поверхности тела-цели нет: камера стоит на планете, а не летит
+      // к ней по орбите, - поэтому проверка привязки к нему тела перелёта к ним
+      // не относится.
+      if (scenario.state.view.kind !== 'body') continue;
       // Тело перелёта и тело привязки камеры - одно и то же: иначе камера
       // прилетела бы к одному, а встала бы вокруг другого.
       expect(scenario.state.view.body, scenario.id).toBe(scenario.body);
@@ -30,6 +34,18 @@ describe('готовые виды', () => {
 
   it('стоят на разумном расстоянии и в пределах эфемерид', () => {
     for (const scenario of SCENARIOS) {
+      // Расстояние в радиусах и возвышение есть только у привязанного к телу
+      // вида; у вида с поверхности их заменяет мировое положение камеры.
+      if (scenario.state.view.kind !== 'body') {
+        const year = dateFromJulianDay(scenario.state.jd!).getUTCFullYear();
+        expect(year, scenario.id).toBeGreaterThanOrEqual(1800);
+        expect(year, scenario.id).toBeLessThanOrEqual(2050);
+        expect(scenario.state.timeScale!, scenario.id).toBeGreaterThanOrEqual(TIME_SCALES[0]!);
+        expect(scenario.state.timeScale!, scenario.id).toBeLessThanOrEqual(
+          TIME_SCALES[TIME_SCALES.length - 1]!,
+        );
+        continue;
+      }
       const { radii, elevation } = scenario.state.view;
 
       // Ближе радиуса - внутри тела, дальше тысячи - тело в точку.
@@ -64,7 +80,9 @@ describe('готовые виды', () => {
   it('кольца Сатурна с ребра: с ребра и с Земли, и из камеры', () => {
     const scenario = scenarioById('saturn-rings-edge')!;
     const jd = scenario.state.jd!;
-    const { azimuth, elevation } = scenario.state.view;
+    const view = scenario.state.view;
+    if (view.kind !== 'body') throw new Error('вид колец обязан быть привязан к телу');
+    const { azimuth, elevation } = view;
 
     // Дата - пересечение плоскости колец Землёй: с неё они видны краем.
     expect(Math.abs(ringOpeningToEarth(jd))).toBeLessThan(0.5);

@@ -3,6 +3,7 @@ import { Euler, Quaternion, Vector3 } from 'three';
 
 import { SimClock, EARLIEST_JD, LATEST_JD } from '../src/core/clock';
 import { DEG, julianDayFromDate } from '../src/core/units';
+import { bodyById } from '../src/data/bodies';
 import {
   ONGOING_DAYS,
   coveredUntil,
@@ -238,15 +239,20 @@ describe('затмения у других планет в списке', () => 
     expect(row.state.timeScale).toBeCloseTo(1 / 86_400, 12);
     expect(row.state.paused).toBe(false);
 
-    // Камера со стороны Ио: тень лежит там, куда смотрит эта прямая.
+    // Наблюдателя ставит на ось тени: с его точки Солнце и Ио лежат на одном
+    // луче, и тень висит ровно над головой. Камера округлена до точности
+    // адреса, поэтому луч не строго совпадает, а расходится на доли градуса.
     const view = row.state.view;
-    if (view.kind !== 'body') throw new Error('вид не на тело');
-    const toIo = toScene({
-      x: heliocentric('io', ioShadow.jd).x - heliocentric('jupiter', ioShadow.jd).x,
-      y: heliocentric('io', ioShadow.jd).y - heliocentric('jupiter', ioShadow.jd).y,
-      z: heliocentric('io', ioShadow.jd).z - heliocentric('jupiter', ioShadow.jd).z,
-    }).normalize();
-    expect(Math.asin(toIo.y) / DEG).toBeCloseTo(view.elevation, 6);
+    if (view.kind !== 'free') throw new Error('вид тени должен быть свободным');
+    const camera = new Vector3(...view.position);
+    const toIo = toScene(heliocentric('io', ioShadow.jd));
+    const apartDeg = (camera.angleTo(toIo) * 180) / Math.PI;
+    expect(apartDeg).toBeLessThan(0.01);
+    // И стоит при этом на самой планете, а не в нескольких радиусах снаружи:
+    // до центра Юпитера меньше полутора его радиусов.
+    const toJupiter = toScene(heliocentric('jupiter', ioShadow.jd));
+    const radius = bodyById('jupiter')!.radius;
+    expect(camera.distanceTo(toJupiter)).toBeLessThan(1.5 * radius);
   });
 
   it('стоят своей группой, отдельно от событий земного неба', () => {
