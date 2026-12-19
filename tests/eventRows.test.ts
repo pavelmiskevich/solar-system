@@ -3,6 +3,7 @@ import { Euler, Quaternion, Vector3 } from 'three';
 
 import { SimClock, EARLIEST_JD, LATEST_JD } from '../src/core/clock';
 import { DEG, julianDayFromDate } from '../src/core/units';
+import { bodyById } from '../src/data/bodies';
 import {
   ONGOING_DAYS,
   coveredUntil,
@@ -124,6 +125,14 @@ describe('парад в списке событий', () => {
 });
 
 describe('ближайшие события', () => {
+  it('в списке от 1 января 2030 года затмение 14 ноября 2031 года подписано как полное', () => {
+    // Начало окна задаёт сетку поиска. Узкое окно вокруг затмения даёт
+    // немного другой момент максимума, поэтому повторяем выборку из #260.
+    const rows = upcomingEvents(jd('2030-01-01T00:00:00Z'));
+    const row = rows.find((item) => item.id === 'solar-eclipse-2031-11-14T21');
+    expect(row?.title).toBe('Полное солнечное затмение');
+  });
+
   // Кольцеобразное затмение 17 февраля 2026 года: момент берётся из самого
   // поиска, чтобы проверка мерила запас списка, а не точность эфемерид.
   const eclipse = solarEclipses(jd('2026-02-01T00:00:00Z'), jd('2026-03-01T00:00:00Z'))[0]!;
@@ -281,15 +290,20 @@ describe('затмения у других планет в списке', () => 
     expect(row.state.timeScale).toBeCloseTo(1 / 86_400, 12);
     expect(row.state.paused).toBe(false);
 
-    // Камера со стороны Ио: тень лежит там, куда смотрит эта прямая.
+    // Наблюдателя ставит на ось тени: с его точки Солнце и Ио лежат на одном
+    // луче, и тень висит ровно над головой. Камера округлена до точности
+    // адреса, поэтому луч не строго совпадает, а расходится на доли градуса.
     const view = row.state.view;
-    if (view.kind !== 'body') throw new Error('вид не на тело');
-    const toIo = toScene({
-      x: heliocentric('io', ioShadow.jd).x - heliocentric('jupiter', ioShadow.jd).x,
-      y: heliocentric('io', ioShadow.jd).y - heliocentric('jupiter', ioShadow.jd).y,
-      z: heliocentric('io', ioShadow.jd).z - heliocentric('jupiter', ioShadow.jd).z,
-    }).normalize();
-    expect(Math.asin(toIo.y) / DEG).toBeCloseTo(view.elevation, 6);
+    if (view.kind !== 'free') throw new Error('вид тени должен быть свободным');
+    const camera = new Vector3(...view.position);
+    const toIo = toScene(heliocentric('io', ioShadow.jd));
+    const apartDeg = (camera.angleTo(toIo) * 180) / Math.PI;
+    expect(apartDeg).toBeLessThan(0.01);
+    // И стоит при этом на самой планете, а не в нескольких радиусах снаружи:
+    // до центра Юпитера меньше полутора его радиусов.
+    const toJupiter = toScene(heliocentric('jupiter', ioShadow.jd));
+    const radius = bodyById('jupiter')!.radius;
+    expect(camera.distanceTo(toJupiter)).toBeLessThan(1.5 * radius);
   });
 
   it('стоят своей группой, отдельно от событий земного неба', () => {

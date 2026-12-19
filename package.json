@@ -1,6 +1,6 @@
 {
   "name": "solar-system",
-  "version": "0.17.9",
+  "version": "0.17.10",
   "private": true,
   "type": "module",
   "description": "Симуляция Солнечной системы: реальные расстояния, кеплеровские орбиты, свободный полёт",

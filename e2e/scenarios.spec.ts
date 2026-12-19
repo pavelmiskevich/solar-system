@@ -79,7 +79,11 @@ test.describe('готовые виды', () => {
       // её ставит обычный перелёт: у каждого вида своё, и 3.4 радиуса среди
       // них нет ни одного.
       const radii = await distanceInRadii(page, body);
-      const planned = SCENARIOS.find((scenario) => scenario.id === id)!.state.view.radii;
+      const plannedView = SCENARIOS.find((scenario) => scenario.id === id)!.state.view;
+      // Каждый проверяемый вид привязан к телу; свободных (с поверхности) здесь
+      // нет - их проверяет отдельный сквозной тест, где нет расстояния в радиусах.
+      if (plannedView.kind !== 'body') throw new Error(`вид ${id} обязан быть привязан к телу`);
+      const planned = plannedView.radii;
 
       expect(radii, `вид ${id} привёл камеру не туда`).toBeCloseTo(planned, 0);
 

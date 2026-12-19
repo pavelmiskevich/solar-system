@@ -372,26 +372,27 @@ function bisect(f: (jd: number) => number, from: number, to: number, fromValue: 
  * Расстояние от центра тела до оси тени, км.
  *
  * Ось - прямая от Солнца через заслоняющее тело. Наименьшее её расстояние до
- * центра цели и есть мера затмения: меньше радиуса цели - тень попала в неё,
- * и где-то на поверхности Солнце закрыто целиком.
+ * центра цели и есть мера затмения. Если оно меньше радиуса цели, на её
+ * поверхности есть точка, где центры дисков совпадают.
  */
 function shadowAxisDistance(caster: string, target: string, jd: number): number {
-  const casterPosition = heliocentric(caster, jd);
-  const targetPosition = heliocentric(target, jd);
+  return shadowAxisProjection(heliocentric(caster, jd), heliocentric(target, jd))?.distance ?? Infinity;
+}
 
-  const axis = casterPosition;
-  const axisLength = length(axis);
-  if (axisLength === 0) return Infinity;
+/** Проекция центра планеты на ось тени. Начало отсчёта вдоль оси — спутник. */
+function shadowAxisProjection(caster: Vec, center: Vec) {
+  const sunDistance = length(caster);
+  if (sunDistance === 0) return null;
 
-  const direction = scaled(axis, 1 / axisLength);
-  const offset = sub(targetPosition, casterPosition);
+  const direction = scaled(caster, 1 / sunDistance);
+  const offset = sub(center, caster);
   const along = dot(offset, direction);
 
   // Цель перед заслоняющим телом, а не за ним: тени на ней быть не может.
-  if (along <= 0) return Infinity;
+  if (along <= 0) return null;
 
   const perpendicular = sub(offset, scaled(direction, along));
-  return length(perpendicular);
+  return { direction, along, sunDistance, distance: length(perpendicular) };
 }
 
 /**
@@ -457,24 +458,47 @@ export function solarEclipses(from: number, to: number): AstronomicalEvent[] {
       jd,
       bodies: [MOON.id, 'earth'],
       // Гамма: расстояние оси тени от центра Земли в её радиусах. Меньше
-      // единицы - ось попала в диск, и где-то Солнце закрыто целиком.
+      // единицы - ось попала в диск, затмение центральное.
       value: g.distance / g.targetRadius,
       phase: solarPhase(jd, g.distance, g.targetRadius),
     }));
 }
 
 /**
+ * Первое пересечение оси тени со сферой за спутником. Все координаты
+ * гелиоцентрические, в километрах. Для фазы нужен радиус планеты, для
+ * камеры на той же оси к нему прибавляется высота наблюдения.
+ */
+export function shadowAxisSurfacePoint(caster: Vec, center: Vec, radius: number): Vec | null {
+  const projection = shadowAxisProjection(caster, center);
+  if (!projection || projection.distance > radius) return null;
+  const { direction, along, sunDistance, distance } = projection;
+
+  // Отсчитываем от спутника, чтобы у края диска не вычитать друг из друга
+  // квадраты почти равных расстояний до Солнца. Ближний конец хорды освещён.
+  const halfChord = Math.sqrt(radius * radius - distance * distance);
+  if (along < halfChord) return null;
+  return scaled(direction, sunDistance + along - halfChord);
+}
+
+/**
  * Полное затмение или кольцеобразное, решается одним сравнением: видимый
  * радиус Луны больше солнечного или меньше. У Луны на эллиптической орбите
  * бывает и так и так, и в этом вся разница между двумя родами затмений.
+ *
+ * Наблюдатель на дневной стороне ближе к Луне, чем центр Земли. Для затмения
+ * 14 ноября 2031 года этого хватает, чтобы Луна закрыла Солнце (#260).
+ * Если фаза меняется вдоль полосы, берём её под осью в момент максимума.
  */
 function solarPhase(jd: number, distance: number, earthRadius: number): EclipsePhase {
   if (distance >= earthRadius) return 'partial';
 
-  const toMoon = geocentric(MOON.id, jd);
-  const toSun = geocentric(SUN.id, jd);
-  const moonAngular = (bodyById(MOON.id)?.radius ?? 0) / length(toMoon);
-  const sunAngular = SUN_RADIUS / length(toSun);
+  const moon = heliocentric(MOON.id, jd);
+  const observer = shadowAxisSurfacePoint(moon, heliocentric('earth', jd), earthRadius);
+  if (!observer) return 'partial';
+
+  const moonAngular = MOON.radius / length(sub(moon, observer));
+  const sunAngular = SUN_RADIUS / length(observer);
 
   return moonAngular >= sunAngular ? 'total' : 'annular';
 }

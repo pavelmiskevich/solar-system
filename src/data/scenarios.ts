@@ -1,5 +1,6 @@
-import type { BodyView, SceneState } from '../core/sceneState';
+import type { BodyView, FreeView, SceneState } from '../core/sceneState';
 import { strings, type Dictionary } from '../i18n';
+import { surfaceEclipseView } from '../physics/surfaceEclipse';
 
 /**
  * Готовые виды.
@@ -33,7 +34,7 @@ export interface Scenario {
   readonly hint: string;
   /** Тело, к которому летит камера. */
   readonly body: string;
-  readonly state: SceneState & { view: BodyView };
+  readonly state: SceneState & { view: BodyView | FreeView };
 }
 
 type ScenarioSpec = Omit<Scenario, 'name' | 'hint'>;
@@ -78,6 +79,30 @@ function stateOf(
     paused: false,
     view: camera,
   };
+}
+
+/**
+ * Готовый вид с поверхности: наблюдатель на оси тени, взгляд на Солнце.
+ *
+ * У такого вида нет ни расстояния в радиусах, ни углов вокруг тела - камера стоит
+ * на самой планете, и её положение с углами считаются из положений светил на
+ * дату вида, а не задаются руками. Тело при этом называется то, на котором
+ * стоит наблюдатель: перелёт к нему и есть дорога в точку затмения.
+ */
+function surfaceStateOf(
+  date: string,
+  timeScale: number,
+  satelliteId: string,
+  hostId: string,
+): SceneState & { view: FreeView } {
+  const jd = julianDayOf(date);
+  const camera = surfaceEclipseView(satelliteId, hostId, jd);
+  if (!camera) {
+    // Дата подобрана под центральное затмение; если расчёт вдруг не найдет оси,
+    // тихая ошибка дороже падения: вид обязан быть пригодным состоянием сцены.
+    throw new Error(`готовый вид «${hostId}»: ось тени ${satelliteId} не попадает на ${hostId}`);
+  }
+  return { jd, timeScale, paused: false, view: camera };
 }
 
 /** Дата строкой - в юлианскую, чтобы сценарий был готовым состоянием сцены. */
@@ -163,6 +188,18 @@ const SPECS: ScenarioSpec[] = [
     // Время реальное: тень идёт по облакам два с половиной часа, и на любой
     // заметной скорости она сползла бы с диска за время перелёта.
     state: stateOf('2026-08-13T13:40:00Z', REAL_TIME, view('jupiter', 3.4, 40.5, -3.7)),
+  },
+  {
+    id: 'io-eclipse-from-jupiter',
+    body: 'jupiter',
+    // То же прохождение тени Ио, но глазами наблюдателя, стоящего на Юпитере
+    // под осью тени, - а не снаружи, где пятно видно на диске. Отсюда Солнце
+    // стоит в зените (высота около 87°), а Ио закрывает его целиком: с Юпитера
+    // солнечный диск вшестеро меньше земного, а угловой радиус Ио вшестеро
+    // больше - затмение полное, с большим запасом, и полутени над головой нет.
+    // Время реальное: тень идёт по облакам недолго, и на заметной скорости
+    // наблюдатель вместе с осью сполз бы с диска.
+    state: surfaceStateOf('2026-08-13T13:35:57Z', REAL_TIME, 'io', 'jupiter'),
   },
   {
     id: 'inner-system',
