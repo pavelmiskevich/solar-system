@@ -126,7 +126,7 @@ export function buildCatalog(csv, { source, minStars = MIN_STARS }) {
     // Прямое восхождение в часах → 16 бит по кругу: шаг 1.3 секунды дуги.
     view.setUint16(offset, Math.round((star.ra / 24) * 65536) & 0xffff, true);
     // Склонение: 16 бит со знаком на ±90°, шаг 10 угловых секунд.
-    view.setInt16(offset + 2, Math.round((star.dec / 90) * 32767), true);
+    view.setInt16(offset + 2, clampInt16((star.dec / 90) * 32767), true);
     view.setUint8(offset + 4, clampByte((star.mag + MAG_OFFSET) * MAG_SCALE));
     view.setUint8(offset + 5, clampByte((star.ci + CI_OFFSET) * CI_SCALE));
   });
@@ -194,6 +194,14 @@ function parseNumber(field) {
 function clampByte(value) {
   const rounded = Math.round(value);
   return rounded < 0 ? 0 : rounded > 255 ? 255 : rounded;
+}
+
+// Склонение вне ±90° в каталоге не встречается, но битая строка иначе завернулась
+// бы по модулю Int16 и нарисовала звезду на другой половине неба.
+function clampInt16(value) {
+  if (!Number.isFinite(value)) return 0;
+  const rounded = Math.round(value);
+  return rounded < -32767 ? -32767 : rounded > 32767 ? 32767 : rounded;
 }
 
 /**
