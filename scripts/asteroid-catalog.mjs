@@ -32,6 +32,26 @@ export const REQUIRED_COLUMNS = Object.freeze([
 export const A_MAX = 6;
 
 /**
+ * Наибольший байт эксцентриситета.
+ *
+ * Байт 255 при разборе даёт ровно 1.0, а орбита с e = 1 в `solveKepler` при
+ * M = 0 делит на ноль. Астероиды подходят к единице вплотную (0.99804 у самого
+ * крайнего в каталоге), поэтому квант ограничен 254/255 - разница в 0.004
+ * меньше шага, который виден в кольце пояса.
+ */
+export const MAX_ECCENTRICITY_BYTE = 254;
+
+/**
+ * Эксцентриситет в байт упаковки, без выхода на 255.
+ *
+ * @param {number} e эксцентриситет, 0…1
+ */
+export function eccentricityToByte(e) {
+  const byte = Math.round(e * 255);
+  return Math.max(0, Math.min(MAX_ECCENTRICITY_BYTE, byte));
+}
+
+/**
  * Окно правдоподобия для юлианского дня: 1841…2136 годы.
  *
  * Ноль здесь не цифра из каталога, а пропущенное значение, ставшее нулём, -
@@ -83,12 +103,16 @@ const SAMPLES = 3;
  * количестве: молча недополучить половину населения так же плохо, как нарисовать
  * мусор.
  *
- * @param {readonly string[]} fields колонки ответа (`payload.fields`)
- * @param {readonly (readonly unknown[])[]} records строки ответа (`payload.data`)
+ * Пустой ответ (без поля `data`, то есть ноль строк) - это не повод падать
+ * внутри разбора: он проходит как пустой список, и вызывающий говорит своё
+ * «население вернулось пустым».
+ *
+ * @param {readonly string[] | undefined} fields колонки ответа (`payload.fields`)
+ * @param {readonly (readonly unknown[])[] | null | undefined} records строки ответа (`payload.data`)
  * @returns {{ bodies: Body[], dropped: Dropped }}
  */
 export function parseBodies(fields, records) {
-  const column = new Map(fields.map((name, i) => [name, i]));
+  const column = new Map((fields ?? []).map((name, i) => [name, i]));
   const missingColumns = REQUIRED_COLUMNS.filter((name) => !column.has(name));
   if (missingColumns.length > 0) {
     throw new Error(
@@ -105,7 +129,7 @@ export function parseBodies(fields, records) {
   /** @type {string[]} */
   const samples = [];
 
-  records.forEach((record, i) => {
+  (records ?? []).forEach((record, i) => {
     const name = text(record, column.get('full_name'));
 
     const cells = {
