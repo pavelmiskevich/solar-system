@@ -3,7 +3,13 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { A_MAX, REQUIRED_COLUMNS, parseBodies, toCommonEpoch } from './asteroid-catalog.mjs';
+import {
+  A_MAX,
+  REQUIRED_COLUMNS,
+  eccentricityToByte,
+  parseBodies,
+  toCommonEpoch,
+} from './asteroid-catalog.mjs';
 
 /**
  * Сборка каталога малых тел.
@@ -88,8 +94,9 @@ all.forEach((body, index) => {
   // 2.50 и 3.27 - шаг мельче их ширины в полторы сотни раз.
   view.setUint16(offset, clampUint16((body.a / A_MAX) * 65535), true);
   // Эксцентриситет: байта хватает. Шаг 0.004 не виден в кольце шириной
-  // в астрономическую единицу, а нужен он только для формы орбиты.
-  view.setUint8(offset + 2, clampByte((body.e / 1) * 255));
+  // в астрономическую единицу, а нужен он только для формы орбиты. Верхний
+  // байт не выдаётся: 255 при разборе - это e = 1 и деление на ноль.
+  view.setUint8(offset + 2, eccentricityToByte(body.e));
   // Наклонение: 0…180°, шаг 0.003°. Байта здесь мало - пояс расслоился бы
   // на видимые слои по 0.7°.
   view.setUint16(offset + 3, clampUint16((body.i / 180) * 65535), true);

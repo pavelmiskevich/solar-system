@@ -49,7 +49,7 @@ const CI_SCALE = 60;
  * @param {string} csv содержимое hygdata, уже распакованное
  * @param {{ source: string, minStars?: number }} options
  */
-export function buildCatalog(csv, { source, minStars = MIN_STARS }) {
+export function parseStars(csv, { minStars = MIN_STARS } = {}) {
   const lines = csv.split('\n');
   const header = parseCsvLine(lines[0] ?? '');
   /** @type {Record<string, number>} */
@@ -68,14 +68,20 @@ export function buildCatalog(csv, { source, minStars = MIN_STARS }) {
     const fields = parseCsvLine(line);
     if (fields[column.id] === '0') continue; // Солнце в каталоге тоже есть.
 
-    const mag = Number(fields[column.mag]);
+    const mag = parseNumber(fields[column.mag]);
     if (!Number.isFinite(mag) || mag > MAGNITUDE_LIMIT) continue;
 
-    const ra = Number(fields[column.ra]);
-    const dec = Number(fields[column.dec]);
+    const ra = parseNumber(fields[column.ra]);
+    const dec = parseNumber(fields[column.dec]);
     if (!Number.isFinite(ra) || !Number.isFinite(dec)) continue;
 
-    const ci = Number(fields[column.ci]);
+    // Координаты в радианах идут в подписи и фигуры созвездий без упаковки:
+    // NaN отсюда попал бы в sky.generated.ts литералом.
+    const rarad = parseNumber(fields[column.rarad]);
+    const decrad = parseNumber(fields[column.decrad]);
+    if (!Number.isFinite(rarad) || !Number.isFinite(decrad)) continue;
+
+    const ci = parseNumber(fields[column.ci]);
     stars.push({
       ra,
       dec,
@@ -86,8 +92,8 @@ export function buildCatalog(csv, { source, minStars = MIN_STARS }) {
       proper: fields[column.proper],
       bayer: fields[column.bayer],
       con: fields[column.con],
-      rarad: Number(fields[column.rarad]),
-      decrad: Number(fields[column.decrad]),
+      rarad,
+      decrad,
     });
   }
 
@@ -97,6 +103,16 @@ export function buildCatalog(csv, { source, minStars = MIN_STARS }) {
         `похоже, в источнике поменялся смысл колонок`,
     );
   }
+
+  return stars;
+}
+
+/**
+ * @param {string} csv содержимое hygdata, уже распакованное
+ * @param {{ source: string, minStars?: number }} options
+ */
+export function buildCatalog(csv, { source, minStars = MIN_STARS }) {
+  const stars = parseStars(csv, { minStars });
 
   // Порядок по яркости: так первые записи в файле - самые заметные звёзды неба,
   // и глазами проверять сгенерированное проще.
@@ -110,7 +126,7 @@ export function buildCatalog(csv, { source, minStars = MIN_STARS }) {
     // Прямое восхождение в часах → 16 бит по кругу: шаг 1.3 секунды дуги.
     view.setUint16(offset, Math.round((star.ra / 24) * 65536) & 0xffff, true);
     // Склонение: 16 бит со знаком на ±90°, шаг 10 угловых секунд.
-    view.setInt16(offset + 2, Math.round((star.dec / 90) * 32767), true);
+    view.setInt16(offset + 2, clampInt16((star.dec / 90) * 32767), true);
     view.setUint8(offset + 4, clampByte((star.mag + MAG_OFFSET) * MAG_SCALE));
     view.setUint8(offset + 5, clampByte((star.ci + CI_OFFSET) * CI_SCALE));
   });
@@ -163,9 +179,29 @@ function parseCsvLine(line) {
   return fields;
 }
 
+/**
+ * Число из ячейки CSV.
+ *
+ * Пустая ячейка в Number - это ноль, а не «значения нет»: пустой ci делал
+ * звезду бело-голубой (0.0 вместо запасного 0.65), пустая mag - звездой
+ * нулевой величины, пустые ra/dec - точкой (0, 0). Поэтому пустое отдаём как
+ * NaN, и вызывающий отбраковывает его так же, как любой другой мусор.
+ */
+function parseNumber(field) {
+  return field === undefined || field.trim() === '' ? Number.NaN : Number(field);
+}
+
 function clampByte(value) {
   const rounded = Math.round(value);
   return rounded < 0 ? 0 : rounded > 255 ? 255 : rounded;
+}
+
+// Склонение вне ±90° в каталоге не встречается, но битая строка иначе завернулась
+// бы по модулю Int16 и нарисовала звезду на другой половине неба.
+function clampInt16(value) {
+  if (!Number.isFinite(value)) return 0;
+  const rounded = Math.round(value);
+  return rounded < -32767 ? -32767 : rounded > 32767 ? 32767 : rounded;
 }
 
 /**
@@ -181,6 +217,15 @@ function buildSky(all) {
   const forced = ALWAYS_NAMED.map((name) => {
     const star = all.find((s) => s.proper === name);
     if (!star) throw new Error(`Звезды «${name}» нет в каталоге`);
+    // Та же проверка перевода, что и у сорока ярчайших ниже: без неё звезда
+    // из ALWAYS_NAMED доходила до localized() и роняла сборку невнятным
+    // TypeError вместо имени, которого не хватает.
+    if (!RU_NAMES[name]) {
+      throw new Error(
+        `Нет русского имени для ${name} (${star.mag.toFixed(2)}ᵐ) - ` +
+          `допишите его в scripts/sky-figures.mjs`,
+      );
+    }
     return star;
   });
 
