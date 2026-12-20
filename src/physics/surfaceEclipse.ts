@@ -178,6 +178,9 @@ export function surfaceEclipseView(
     position,
     yaw: angle(Math.atan2(-forward.x, -forward.z) * RAD),
     pitch: angle(Math.asin(Math.max(-1, Math.min(1, forward.y))) * RAD),
+    // Планета, на которой стоит наблюдатель: камера смотрит в небо, но обязана
+    // ехать вместе с планетой, иначе та уйдёт по орбите из-под наблюдателя.
+    host: hostId,
   };
 }
 

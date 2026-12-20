@@ -25,6 +25,19 @@ const PHOBOS_MAXIMUM = '2026-08-08T04:38:38Z';
 const IO_ASIDE_KM = 3000;
 const PHOBOS_ASIDE_KM = 60;
 
+/** Высота наблюдателя над поверхностью, км: та же, что у `surfaceEclipse`. */
+const OBSERVER_ALTITUDE_KM = 200;
+
+/**
+ * Допуск по высоте наблюдателя, км.
+ *
+ * За полчаса сцены Юпитер проезжает по орбите больше двадцати тысяч
+ * километров: не вези он камеру под собой, наблюдатель остался бы снаружи, в
+ * тысячах километров от края планеты. Порог взят по высоте стояния - унос
+ * такого же порядка уже означает, что наблюдатель не на планете.
+ */
+const ALTITUDE_DRIFT_KM = 200;
+
 interface Vec {
   x: number;
   y: number;
@@ -38,7 +51,7 @@ interface Vec {
  */
 async function axisPoint(page: Page, date: string, caster: string, target: string): Promise<Vec | null> {
   return page.evaluate(
-    ({ date, caster, target }) => {
+    ({ date, caster, target, altitudeKm }) => {
       const sim = window.sim;
       sim.setDate(date);
       sim.clock.paused = true;
@@ -50,7 +63,7 @@ async function axisPoint(page: Page, date: string, caster: string, target: strin
       const L = Math.hypot(s.x, s.y, s.z) || 1;
       const a = { x: s.x / L, y: s.y / L, z: s.z / L };
 
-      const radius = t.visualRadius + 200;
+      const radius = t.visualRadius + altitudeKm;
       const along = h.x * a.x + h.y * a.y + h.z * a.z;
       const c = h.x * h.x + h.y * h.y + h.z * h.z - radius * radius;
       const discriminant = along * along - c;
@@ -59,7 +72,7 @@ async function axisPoint(page: Page, date: string, caster: string, target: strin
       const t0 = along - Math.sqrt(discriminant);
       return { x: a.x * t0, y: a.y * t0, z: a.z * t0 };
     },
-    { date, caster, target },
+    { date, caster, target, altitudeKm: OBSERVER_ALTITUDE_KM },
   );
 }
 
@@ -149,6 +162,70 @@ async function asideOf(page: Page, point: Vec, km: number): Promise<Vec> {
   }, { point, km });
 }
 
+/**
+ * Передвинуть время сцены на несколько секунд одним прыжком и дождаться кадров.
+ *
+ * Прыжком, а не разгоном часов: разгон меряет, сколько машина успела отрисовать
+ * за секунду своего времени, а проверка обязана быть одинаковой и на видеокарте,
+ * и без неё.
+ */
+async function jumpSceneSeconds(page: Page, seconds: number): Promise<void> {
+  await page.evaluate((seconds) => {
+    const sim = window.sim;
+    sim.clock.paused = true;
+    sim.clock.jd = sim.clock.jd + seconds / 86_400;
+  }, seconds);
+  await waitForFrames(page, 4);
+}
+
+/**
+ * Что видит наблюдатель: свою высоту над планетой и насколько спутник сдвинулся
+ * с Солнца. Углы считаются заново по мировым положениям тел, независимо от того,
+ * куда смотрит камера, - иначе проверяемое лезло бы в проверку.
+ */
+async function observerSight(page: Page, host: string, caster: string): Promise<{
+  altitudeKm: number;
+  separationDeg: number;
+  sunRadiusDeg: number;
+  satelliteRadiusDeg: number;
+}> {
+  return page.evaluate(
+    ({ host, caster }) => {
+      const sim = window.sim;
+      const from = sim.flight.worldPosition;
+      const DEG = 180 / Math.PI;
+
+      // Солнце в сцене живёт отдельным телом, а не в списке `system.find`.
+      const look = (center: { x: number; y: number; z: number }, radius: number) => {
+        const dx = center.x - from.x;
+        const dy = center.y - from.y;
+        const dz = center.z - from.z;
+        const distance = Math.hypot(dx, dy, dz) || 1;
+        return {
+          x: dx / distance,
+          y: dy / distance,
+          z: dz / distance,
+          radiusDeg: Math.asin(Math.min(1, radius / distance)) * DEG,
+        };
+      };
+
+      const sun = look(sim.sun.worldPosition, sim.sun.visualRadius);
+      const body = sim.system.find(caster);
+      const satellite = look(body.worldPosition, body.visualRadius);
+      const dot = sun.x * satellite.x + sun.y * satellite.y + sun.z * satellite.z;
+      const planet = sim.system.find(host);
+
+      return {
+        altitudeKm: from.distanceTo(planet.worldPosition) - planet.visualRadius,
+        separationDeg: Math.acos(Math.max(-1, Math.min(1, dot))) * DEG,
+        sunRadiusDeg: sun.radiusDeg,
+        satelliteRadiusDeg: satellite.radiusDeg,
+      };
+    },
+    { host, caster },
+  );
+}
+
 test.describe('затмение с поверхности планеты', () => {
   test('готовый вид ставит наблюдателя на Юпитер, и там Ио закрывает Солнце', async ({
     page,
@@ -215,6 +292,77 @@ test.describe('затмение с поверхности планеты', () =>
     expect(eclipsed.mean, 'на оси тени тот же диск не затемнён').toBeLessThan(control.mean * 0.1);
     expect(control.brightShare, 'вне оси тени половина диска светится').toBeGreaterThan(0.35);
     expect(eclipsed.brightShare, 'на оси тени остались светлые пиксели').toBeLessThan(0.02);
+
+    expectNoErrors(errors);
+  });
+
+  test('Юпитер уходит по орбите, а наблюдатель остаётся на нём', async ({ page }) => {
+    const errors = await openScene(page);
+
+    await page.getByRole('button', { name: /Виды/ }).click();
+    await page.locator('[data-scenario="io-eclipse-from-jupiter"]').click();
+    await page.waitForTimeout(1500);
+    await waitForFrames(page, 3);
+
+    // Камеру ставит в свободный вид - он смотрит в небо, а не на тело, - но
+    // система отсчёта у этой точки своя: планета, под ней.
+    const held = await page.evaluate(() => ({
+      target: window.sim.frame.targetId as string | null,
+      orbiting: window.sim.orbit.isActive as boolean,
+    }));
+    expect(held.target, 'наблюдателя не привязало к планете').toBe('jupiter');
+    // Орбитального режима здесь быть не должно: он разворачивает взгляд на центр
+    // планеты, а наблюдатель стоит под Солнцем и смотрит вверх.
+    expect(held.orbiting, 'вид с поверхности включил орбитальный режим').toBe(false);
+
+    const start = await observerSight(page, 'jupiter', 'io');
+    expect(
+      Math.abs(start.altitudeKm - OBSERVER_ALTITUDE_KM),
+      'наблюдатель встал не на свою высоту',
+    ).toBeLessThan(1);
+
+    // Полминуты сцены. Тень Ио проходит за это время по диску больше тысячи
+    // километров и всё ещё накрывает Солнце, а Юпитер успевает проехать по
+    // своей орбите около четырёхсот километров.
+    await jumpSceneSeconds(page, 30);
+    const soon = await observerSight(page, 'jupiter', 'io');
+    expect(
+      soon.separationDeg + soon.sunRadiusDeg,
+      'Ио перестала закрывать Солнце',
+    ).toBeLessThan(soon.satelliteRadiusDeg);
+
+    // И полчаса: двадцать три тысячи километров по орбите. Без привязки камера
+    // осталась бы висеть там, где её поставили, и планета отошла бы от неё на
+    // тысячи километров - наблюдатель оказался бы снаружи, в пустоте.
+    await jumpSceneSeconds(page, 30 * 60);
+    const later = await observerSight(page, 'jupiter', 'io');
+    expect(
+      Math.abs(later.altitudeKm - start.altitudeKm),
+      'наблюдателя унесло с Юпитера',
+    ).toBeLessThan(ALTITUDE_DRIFT_KM);
+
+    expectNoErrors(errors);
+  });
+
+  test('ссылка на наблюдателя возвращает его на ту же планету', async ({ page }) => {
+    const errors = await openScene(page);
+
+    await page.getByRole('button', { name: /Виды/ }).click();
+    await page.locator('[data-scenario="io-eclipse-from-jupiter"]').click();
+    // Адрес переписывается раз в полсекунды: ждём, пока в нём появится планета.
+    await expect.poll(() => page.url(), { timeout: 10_000 }).toContain('host=jupiter');
+
+    const url = page.url();
+    await openScene(page, { url: url.slice(url.indexOf('/?')) });
+
+    // Перезагрузка по ссылке - это ровно тот же кадр: и точка наблюдения, и
+    // планета, которая везёт камеру под собой.
+    expect(await page.evaluate(() => window.sim.frame.targetId)).toBe('jupiter');
+    const sight = await observerSight(page, 'jupiter', 'io');
+    expect(
+      Math.abs(sight.altitudeKm - OBSERVER_ALTITUDE_KM),
+      'после перезагрузки наблюдатель не на своей высоте',
+    ).toBeLessThan(1);
 
     expectNoErrors(errors);
   });
