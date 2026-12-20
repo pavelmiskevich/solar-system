@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import {
+  frameLight,
   openScene,
   pauseAt,
   waitForArrival,
@@ -447,19 +448,18 @@ test.describe('рендеринг', () => {
     await openScene(page);
     await page.evaluate(() => window.sim.travelTo('jupiter'));
     await waitForArrival(page, 'jupiter');
+    await waitForStableExposure(page);
     await waitForFrames(page, 3);
 
-    // Замер яркости кадра делает сама сцена - тем же буфером, которым живёт
-    // экспозиция. Ноль означал бы, что в кадре пусто.
-    const luminance = await page.evaluate(() => {
-      const sim = window.sim;
-      return sim.exposure.value;
-    });
-    expect(luminance).toBeGreaterThan(0);
+    // Меряется пиксельная яркость кадра, а не экспозиция: та всегда положительна
+    // и на пустом холсте (у Юпитера она доезжает до 900), а снимок канваса
+    // весит больше пяти килобайт и будучи полностью чёрным - пустой PNG
+    // 900x600 занимает около тринадцати. О том, что в кадре есть что видеть,
+    // говорит только свет в пикселях.
+    const light = await frameLight(page);
+    expect(light.median, 'в кадре пусто: сцена не нарисована').toBeGreaterThan(20);
 
     const shot = await page.locator('#viewport canvas').screenshot();
-    expect(shot.byteLength).toBeGreaterThan(5000);
-
     await test.info().attach('юпитер.png', { body: shot, contentType: 'image/png' });
   });
 

@@ -15,37 +15,76 @@ import {
 const caption = (page: Page) => page.locator('#hint:not(.hidden)');
 
 test.describe('экскурсия', () => {
+  /**
+   * Остановки маршрута - в том порядке, в каком их ведёт `TourController`.
+   *
+   * Имена берутся здесь, а не считываются из страницы: маршрут, сокращённый
+   * или переставленный в `src/camera/tour.ts`, обязан быть замечен именно как
+   * изменение маршрута, а не как само собой разумеющееся.
+   */
+  const ROUTE = [
+    'sun',
+    'mercury',
+    'venus',
+    'earth',
+    'moon',
+    'mars',
+    'jupiter',
+    'saturn',
+    'uranus',
+    'neptune',
+    'pluto',
+  ];
+
   test('проходит все точки маршрута и завершается', async ({ page }) => {
-    // Ускорим время ожидания в TourController для теста
-    // TourController использует WAIT_TIME = 8.
-    // Это ~90 секунд ожидания (11 остановок).
+    // Восемь секунд у каждой из одиннадцати остановок - это минута настенного
+    // времени, а на машине без видеокарты и больше: шаг модельного времени
+    // ограничен сверху, и кадры редки. Стоянку укорачивает поле `dwellSeconds`,
+    // для этого и сделанное. Прежнее ускорение множило на десять весь `dt`, а
+    // тем же шагом экскурсия отмеряет и срок перелёта: через две секунды
+    // первого же взлёта таймер доходил до двадцати, экскурсия отменялась, не
+    // посмотрев ни одной остановки, - и проверка `isActive === false`
+    // оказывалась зелёной ровно потому, что маршрут оборвался.
     test.setTimeout(300_000);
 
-    await openScene(page);
+    const errors = await openScene(page);
     await pauseAt(page, '2026-08-14T12:00:00Z');
 
-    // Мокаем окно ожидания, чтобы тест прошел быстрее
+    // За порядком остановок следит сама страница: `stop` - это то тело, к
+    // которому экскурсия летит или у которого стоит, и записывается оно каждый
+    // кадр, пока идёт `update`. Отмерять стоянки секундомером бессмысленно: на
+    // загруженной машине те же доли секунды модельного времени длятся втрое
+    // дольше настенного.
     await page.evaluate(() => {
-      // Подменяем метод update, чтобы ускорить таймер
-      const tour = (window as any).sim.tour;
-      const originalUpdate = tour.update.bind(tour);
+      const tour = window.sim.tour;
+      tour.dwellSeconds = 0.5;
+
+      const seen: string[] = [];
+      (window as unknown as { tourStops: string[] }).tourStops = seen;
+      const update = tour.update.bind(tour);
       tour.update = (dt: number) => {
-        // Ускоряем таймер в 10 раз, чтобы не ждать 8 секунд на каждую точку
-        originalUpdate(dt * 10);
+        const stop = tour.stop as string | null;
+        if (stop && seen.at(-1) !== stop) seen.push(stop);
+        update(dt);
       };
     });
 
-    // Нажимаем T для запуска экскурсии
     await page.keyboard.press('KeyT');
-    
-    // Проверяем, что тур активировался
-    expect(await page.evaluate(() => (window as any).sim.tour.isActive)).toBe(true);
+    expect(await page.evaluate(() => window.sim.tour.isActive)).toBe(true);
 
-    // Дожидаемся завершения экскурсии (все остановки пройдены)
-    await expect(async () => {
-      const active = await page.evaluate(() => (window as any).sim.tour.isActive);
-      expect(active).toBe(false);
-    }).toPass({ timeout: 250_000 });
+    // Двести сорок секунд: одиннадцать перелётов по две-семь секунд плюс
+    // стоянки, и всё это модельным временем, которое на медленной машине
+    // идёт медленнее настенного.
+    await expect
+      .poll(() => page.evaluate(() => window.sim.tour.isActive), { timeout: 240_000 })
+      .toBe(false);
+
+    // Главное - не то, что экскурсия кончилась: она кончается и брошенная на
+    // первом же перелёте. Кончиться она должна маршрутом.
+    const visited = await page.evaluate(() => (window as unknown as { tourStops: string[] }).tourStops);
+    expect(visited.join(' → '), 'экскурсия прошла не весь маршрут').toBe(ROUTE.join(' → '));
+
+    expectNoErrors(errors);
   });
 
   test('нажатие клавиши прерывает её немедленно', async ({ page }) => {
