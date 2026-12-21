@@ -19,9 +19,11 @@ import {
   SEASON_CHUNK_DAYS,
   COVER_DAYS,
   findEvents,
+  heliocentric,
   inSeason,
   satelliteEclipses,
   satelliteShadows,
+  shadowAxisSurfacePoint,
   solarEclipses,
   transits,
 } from '../src/physics/events';
@@ -229,6 +231,24 @@ describe('событие, до которого осталось меньше ш
   });
 });
 
+describe('пересечение оси тени с поверхностью', () => {
+  const caster = { x: 150_000_000, y: 0, z: 0 };
+
+  it('при смещении оси берётся ближний к Солнцу конец хорды', () => {
+    // Треугольник 3–4–5. Вычитание квадратов расстояний до Солнца
+    // на такой шкале уже теряет точность.
+    const center = { x: caster.x + 100, y: 3, z: 0 };
+    const point = shadowAxisSurfacePoint(caster, center, 5);
+    expect(point).toEqual({ x: center.x - 4, y: 0, z: 0 });
+    expect(shadowAxisSurfacePoint(caster, center, 2.99)).toBeNull();
+  });
+
+  it('за планетой спутник не отбрасывает на неё тень', () => {
+    const center = { x: caster.x - 100, y: 0, z: 0 };
+    expect(shadowAxisSurfacePoint(caster, center, 5)).toBeNull();
+  });
+});
+
 describe('солнечные затмения', () => {
   it('двенадцатого августа 2026 года, с точностью до часа', () => {
     const found = solarEclipses(jd('2026-08-01T00:00:00Z'), jd('2026-09-01T00:00:00Z'));
@@ -259,7 +279,10 @@ describe('солнечные затмения', () => {
   });
 
   it('кольцеобразное отличается от полного размером Луны, а не глубиной', () => {
-    const annular = solarEclipses(jd('2027-01-01T00:00:00Z'), jd('2027-04-01T00:00:00Z'))[0]!;
+    const february = solarEclipses(jd('2027-01-01T00:00:00Z'), jd('2027-04-01T00:00:00Z'));
+    expect(february).toHaveLength(1);
+    const annular = february[0]!;
+    expect(iso(annular.jd).slice(0, 10)).toBe('2027-02-06');
     const total = solarEclipses(jd('2027-07-01T00:00:00Z'), jd('2027-10-01T00:00:00Z'))[0]!;
 
     // Оба центральные - ось тени проходит близко к центру Земли, - и всё же
@@ -268,6 +291,28 @@ describe('солнечные затмения', () => {
     expect(total.value).toBeLessThan(1);
     expect(annular.phase).toBe('annular');
     expect(total.phase).toBe('total');
+  });
+
+  it('14 ноября 2031 года наблюдатель под осью видит полное затмение', () => {
+    // Из центра Земли Луна в модели чуть мельче Солнца, а с дневной стороны
+    // под осью тени уже закрывает его целиком (#260).
+    const found = solarEclipses(jd('2031-11-01T00:00:00Z'), jd('2031-12-01T00:00:00Z'));
+
+    expect(found).toHaveLength(1);
+    expect(iso(found[0]!.jd).slice(0, 10)).toBe('2031-11-14');
+    expect(found[0]!.value).toBeLessThan(1); // центральное: ось попала в диск
+    expect(found[0]!.phase).toBe('total');
+  });
+
+  it('в частном затмении ось не касается поверхности - фаза остаётся частной', () => {
+    // Двадцать девятого марта 2025 года ось тени проходит мимо земного диска
+    // (гамма 1,053): центральной точки на поверхности нет, сравнивать нечего,
+    // и род не пересматривается.
+    const found = solarEclipses(jd('2025-03-01T00:00:00Z'), jd('2025-04-01T00:00:00Z'));
+
+    expect(found).toHaveLength(1);
+    expect(found[0]!.value).toBeGreaterThan(1);
+    expect(found[0]!.phase).toBe('partial');
   });
 });
 
@@ -605,6 +650,79 @@ describe('затмения у других планет', () => {
     expect(found.length).toBeLessThanOrEqual(18);
     expect(found.every((e) => e.phase === 'total')).toBe(true);
     expect(found[0]!.bodies).toEqual(['jupiter', 'io']);
+  });
+
+  /*
+   * Уточнение быстрых спутниковых событий (#259).
+   *
+   * Ось тени Фобоса пробегает Марс со скоростью его орбитального движения,
+   * и часовая гранула уточнения уводит ось на сотни км - реального события
+   * как будто нет. Сверяем момент самым грубым способом, независимым от
+   * findMinima: поминутным перебором расстояния до оси тени.
+   */
+
+  /** Расстояние от центра цели до оси тени, км: та же мера, что в поиске. */
+  function axisDistance(caster: string, target: string, at: number): number {
+    const c = heliocentric(caster, at);
+    const p = heliocentric(target, at);
+    const axisLength = Math.hypot(c.x, c.y, c.z);
+    if (axisLength === 0) return Infinity;
+    const along = ((p.x - c.x) * c.x + (p.y - c.y) * c.y + (p.z - c.z) * c.z) / axisLength;
+    if (along <= 0) return Infinity;
+    return Math.hypot(
+      p.x - c.x - (along * c.x) / axisLength,
+      p.y - c.y - (along * c.y) / axisLength,
+      p.z - c.z - (along * c.z) / axisLength,
+    );
+  }
+
+  /** Момент минимума с разрешением в минуту: грубый перебор без всякой хитрости. */
+  function minuteMinimum(f: (jd: number) => number, from: number, to: number): number {
+    let best = from;
+    for (let t = from; t <= to; t += 1 / 1440) {
+      if (f(t) < f(best)) best = t;
+    }
+    return best;
+  }
+
+  it('тень Фобоса не теряется при сдвиге сетки на десять минут и стоит на перебранной минуте', () => {
+    const truth = minuteMinimum(
+      (t) => axisDistance('phobos', 'mars', t),
+      jd('2026-03-12T03:00:00Z'),
+      jd('2026-03-12T05:30:00Z'),
+    );
+
+    // Те же две фазы сетки, что разошлись в #259: сдвиг начала поиска на
+    // десять минут вместе с запасом назад на идущие события.
+    for (const shift of [0, 10 / (24 * 60)]) {
+      const from = jd('2026-03-12T00:00:00Z') - 3 / 24 + shift;
+      const found = satelliteShadows('phobos', from, from + SEASON_CHUNK_DAYS);
+      // Тени Фобоса идут раз в оборот (7,7 ч), так что в получасовой окрестности
+      // перебранного минимума событие может быть только одно.
+      const near = found.filter((e) => Math.abs(e.jd - truth) < 0.5 / 24);
+
+      // Уточнение обязано привести к той же минуте, что даёт поминутный
+      // перебор; расхождение - половина гранулы уточнения плюс шаг перебора.
+      expect(near, `сдвиг ${shift * 24 * 60} мин`).toHaveLength(1);
+      expect(near[0]!.phase).toBe('annular');
+      expect(minutesFrom(near[0]!.jd, iso(truth)), `сдвиг ${shift * 24 * 60} мин`).toBeLessThan(3);
+    }
+  });
+
+  it('Фобос в тени Марса: уточнённый момент совпадает с поминутным перебором', () => {
+    const from = jd('2026-03-12T00:00:00Z');
+    const found = satelliteEclipses('phobos', from, from + 2);
+
+    expect(found.length).toBeGreaterThan(0);
+    for (const event of found) {
+      // Полпериода Фобоса - 3,8 ч, окно в 0,05 сут не задевает соседний минимум.
+      const truth = minuteMinimum(
+        (t) => axisDistance('mars', 'phobos', t),
+        event.jd - 0.05,
+        event.jd + 0.05,
+      );
+      expect(minutesFrom(event.jd, iso(truth)), iso(event.jd)).toBeLessThan(3);
+    }
   });
 
   it('отсев по сезону не теряет ни одного события', () => {

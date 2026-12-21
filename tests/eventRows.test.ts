@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { Euler, Quaternion, Vector3 } from 'three';
 
 import { SimClock, EARLIEST_JD, LATEST_JD } from '../src/core/clock';
 import { DEG, julianDayFromDate } from '../src/core/units';
+import { bodyById } from '../src/data/bodies';
 import {
   ONGOING_DAYS,
   coveredUntil,
@@ -124,6 +125,14 @@ describe('парад в списке событий', () => {
 });
 
 describe('ближайшие события', () => {
+  it('в списке от 1 января 2030 года затмение 14 ноября 2031 года подписано как полное', () => {
+    // Начало окна задаёт сетку поиска. Узкое окно вокруг затмения даёт
+    // немного другой момент максимума, поэтому повторяем выборку из #260.
+    const rows = upcomingEvents(jd('2030-01-01T00:00:00Z'));
+    const row = rows.find((item) => item.id === 'solar-eclipse-2031-11-14T21');
+    expect(row?.title).toBe('Полное солнечное затмение');
+  });
+
   // Кольцеобразное затмение 17 февраля 2026 года: момент берётся из самого
   // поиска, чтобы проверка мерила запас списка, а не точность эфемерид.
   const eclipse = solarEclipses(jd('2026-02-01T00:00:00Z'), jd('2026-03-01T00:00:00Z'))[0]!;
@@ -141,6 +150,53 @@ describe('ближайшие события', () => {
 
   it('прошедшее накануне затмение в список не попадает', () => {
     expect(eclipseIn(upcomingEvents(eclipse.jd + 1, 0.1))).toBe(false);
+  });
+});
+
+/**
+ * Тени быстрых спутников в начале поиска (#259).
+ *
+ * На двух началах окна, разнесённых на десять минут, список показывал разное
+ * ближайшее затмение: часовое уточнение момента съезжало с истинного, и в
+ * одном случае тень Фобоса 12 марта 2026 года пропадала вовсе, уступая место
+ * 16 марта, в другом - стояла на десять минут позже. Первая строка у обоих
+ * начал обязана быть одним и тем же событием.
+ */
+describe('тень Фобоса в начале поиска', () => {
+  const starts = ['2026-03-12T00:00:00Z', '2026-03-12T00:10:00Z'];
+  let windows: ReturnType<typeof visibleRows>[];
+  beforeAll(() => {
+    windows = starts.map((start) => {
+      const from = jd(start);
+      return visibleRows(upcomingEvents(from), from);
+    });
+  }, 60_000);
+
+  const firstInEachWindow = (key: string) =>
+    windows.map((rows) => rows.find((row) => row.key === key));
+
+  it('штатное пятилетнее окно даёт одну и ту же тень 12 марта около 04:17', () => {
+    const shadows = firstInEachWindow('satellite-shadow-phobos-mars');
+    const expected = Date.parse('2026-03-12T04:17:00Z');
+
+    for (const [i, shadow] of shadows.entries()) {
+      expect(shadow, starts[i]).toBeDefined();
+      // По координатам модели ось тени проходит через диск Марса в 04:17 UTC.
+      expect(Math.abs(shadow!.date.getTime() - expected), starts[i]).toBeLessThan(2 * 60_000);
+    }
+    // И строка одна и та же: та же тень, а не соседняя через оборот.
+    expect(shadows[0]!.id).toBe(shadows[1]!.id);
+  });
+
+  it('затмение самого Фобоса в тени Марса - тоже одно и то же при обоих началах', () => {
+    const eclipses = firstInEachWindow('satellite-eclipse-mars-phobos');
+    const expected = Date.parse('2026-03-12T00:32:00Z');
+
+    for (const [i, eclipse] of eclipses.entries()) {
+      expect(eclipse, starts[i]).toBeDefined();
+      expect(Math.abs(eclipse!.date.getTime() - expected), starts[i]).toBeLessThan(2 * 60_000);
+    }
+    expect(Math.abs(eclipses[0]!.jd - eclipses[1]!.jd) * 24 * 60).toBeLessThan(2);
   });
 });
 
@@ -238,15 +294,20 @@ describe('затмения у других планет в списке', () => 
     expect(row.state.timeScale).toBeCloseTo(1 / 86_400, 12);
     expect(row.state.paused).toBe(false);
 
-    // Камера со стороны Ио: тень лежит там, куда смотрит эта прямая.
+    // Наблюдателя ставит на ось тени: с его точки Солнце и Ио лежат на одном
+    // луче, и тень висит ровно над головой. Камера округлена до точности
+    // адреса, поэтому луч не строго совпадает, а расходится на доли градуса.
     const view = row.state.view;
-    if (view.kind !== 'body') throw new Error('вид не на тело');
-    const toIo = toScene({
-      x: heliocentric('io', ioShadow.jd).x - heliocentric('jupiter', ioShadow.jd).x,
-      y: heliocentric('io', ioShadow.jd).y - heliocentric('jupiter', ioShadow.jd).y,
-      z: heliocentric('io', ioShadow.jd).z - heliocentric('jupiter', ioShadow.jd).z,
-    }).normalize();
-    expect(Math.asin(toIo.y) / DEG).toBeCloseTo(view.elevation, 6);
+    if (view.kind !== 'free') throw new Error('вид тени должен быть свободным');
+    const camera = new Vector3(...view.position);
+    const toIo = toScene(heliocentric('io', ioShadow.jd));
+    const apartDeg = (camera.angleTo(toIo) * 180) / Math.PI;
+    expect(apartDeg).toBeLessThan(0.01);
+    // И стоит при этом на самой планете, а не в нескольких радиусах снаружи:
+    // до центра Юпитера меньше полутора его радиусов.
+    const toJupiter = toScene(heliocentric('jupiter', ioShadow.jd));
+    const radius = bodyById('jupiter')!.radius;
+    expect(camera.distanceTo(toJupiter)).toBeLessThan(1.5 * radius);
   });
 
   it('стоят своей группой, отдельно от событий земного неба', () => {

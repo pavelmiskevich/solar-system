@@ -5,6 +5,7 @@ import { strings } from '../i18n';
 import type { ParadeSky } from '../i18n/ru';
 import type { AstronomicalEvent } from '../physics/events';
 import { findEvents, geocentricLongitude, heliocentric } from '../physics/events';
+import { surfaceEclipseView } from '../physics/surfaceEclipse';
 import { searchEvents } from './eventSearch';
 
 /**
@@ -403,11 +404,20 @@ export function coveredUntil(rows: readonly EventRow[]): number {
 /** Событие как строка списка и как готовое состояние сцены. */
 export function describeEvent(event: AstronomicalEvent): EventRow {
   const { body, from, radii } = viewpointOf(event);
+  // При частном затмении планету задевает только полутень. Ось может пересечь
+  // сферу на высоте камеры, даже когда на поверхности точки под осью нет.
+  // Поэтому для частной фазы оставляем внешний вид со стороны спутника.
+  const surface =
+    event.kind === 'satellite-shadow' && event.phase !== 'partial'
+      ? surfaceEclipseView(event.bodies[0] ?? '', event.bodies[1] ?? '', event.jd)
+      : null;
   // У парада, прохождения и сближения вид свободный: камера смотрит с Земли
   // наружу, а не на тело, - иначе ближайшее тело раздуется и закроет второе.
-  const view: BodyView | FreeView = GEOCENTRIC_KINDS.has(event.kind)
-    ? geocentricView(event)
-    : { kind: 'body', body, radii, ...anglesFromEcliptic(towards(body, from, event.jd)) };
+  const view: BodyView | FreeView = surface
+    ? surface
+    : GEOCENTRIC_KINDS.has(event.kind)
+      ? geocentricView(event)
+      : { kind: 'body', body, radii, ...anglesFromEcliptic(towards(body, from, event.jd)) };
   const sky: ParadeSky = event.kind === 'planet-parade' ? skyOf(event) : 'both';
 
   return {
