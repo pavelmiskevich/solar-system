@@ -1,5 +1,5 @@
 import { EARLIEST_JD, FIRST_YEAR, LAST_YEAR, LATEST_JD, type SimClock } from '../core/clock';
-import { dateFromJulianDay } from '../core/units';
+import { dateFromJulianDay, julianDayFromDate } from '../core/units';
 import { onLanguageChange, strings, type Dictionary } from '../i18n';
 
 /**
@@ -97,7 +97,11 @@ export class DatePanel {
 
   private write(): void {
     // `datetime-local` понимает ровно этот вид, без буквы Z и без смещения.
-    this.input.value = fieldValue(this.clock.jd);
+    const shown = fieldValue(this.clock.jd);
+    // Кадров шестьдесят в секунду: запись того, что уже стоит в поле, трогала бы
+    // его - сбрасывала прокрутку набранного и мешала введённому значению - без
+    // всякой надобности (#296).
+    if (this.input.value !== shown) this.input.value = shown;
   }
 
   private applyInput(): void {
@@ -109,6 +113,10 @@ export class DatePanel {
     }
 
     this.clock.date = entered;
+    // Часы зажмут дату краем диапазона, а поле об этом не знает: пока оно
+    // в фокусе, `update()` его не трогает, и человек читал бы набранное, тогда
+    // как сцена стоит на другой дате. Показываем зажатое сразу (#296).
+    if (this.clock.jd !== julianDayFromDate(entered)) this.write();
   }
 
   private shiftDays(days: number): void {
