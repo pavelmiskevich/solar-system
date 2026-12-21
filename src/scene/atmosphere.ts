@@ -60,6 +60,12 @@ const toBody = new Vector3();
 export interface AtmosphereOptions {
   /** Экваториальный радиус планеты, км. */
   radius: number;
+  /**
+   * Полярный радиус, км: меш планеты - эллипсоид, и слой обязан резать луч
+   * по его настоящей поверхности. Без него над полюсами воздух кончался бы
+   * в десятках километров над землёй. По умолчанию - сфера.
+   */
+  polarRadius?: number;
   scattering: Scattering;
   /**
    * Сколько тел могут закрыть Солнце этой планете - столько же, сколько её
@@ -79,7 +85,7 @@ export class Atmosphere {
   private readonly camera = new Vector3();
   private readonly sun = new Vector3();
 
-  constructor({ radius, scattering, eclipseCasters = 0 }: AtmosphereOptions) {
+  constructor({ radius, polarRadius = radius, scattering, eclipseCasters = 0 }: AtmosphereOptions) {
     this.planetRadius = radius;
     this.outerRadius = radius + scattering.thickness;
 
@@ -95,6 +101,7 @@ export class Atmosphere {
         uCameraLocal: { value: new Vector3() },
         uSunLocal: { value: new Vector3(1, 0, 0) },
         uPlanetRadius: { value: radius },
+        uPlanetPolar: { value: polarRadius },
         uAtmosphereRadius: { value: this.outerRadius },
         uRayleigh: { value: new Vector3(...scattering.rayleigh) },
         uMie: { value: scattering.mie },
@@ -201,12 +208,19 @@ export class Atmosphere {
 
     // Изнутри оболочки видна её изнанка: рисовать надо ту грань, сквозь
     // которую смотрит камера, иначе слой пропадёт при подлёте вплотную.
+    // Но изнанка по глубине лежит за спиной планеты - позади записанной в
+    // буфер поверхности, - и тест глубины отбрасывал все фрагменты дымки над
+    // её диском: дымка гасла целиком в один кадр. Изнутри слоя тест и не
+    // нужен: луч шейдер обрезает по самой поверхности, а ближайшая к такой
+    // камере твёрдая материя - планета под ногами. Всё, что видно дальше, -
+    // небо, и свет, рассеянный между камерой и им, рисовать надо поверх него.
     const inside = this.camera.length() < this.outerRadius;
     const side = inside ? BackSide : FrontSide;
     if (this.mesh.material.side !== side) {
       this.mesh.material.side = side;
       this.mesh.material.needsUpdate = true;
     }
+    this.mesh.material.depthTest = !inside;
   }
 
   /** Радиус слоя, км: по нему проверяется его толщина. */

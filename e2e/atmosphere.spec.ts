@@ -29,10 +29,17 @@ import {
  *        100° - уже ночная сторона, откуда виден терминатор
  * @param ahead куда смотреть: на точку поверхности, отстоящую на столько же
  *        градусов вперёд (или назад, если отрицательно)
+ * @param altitude высота над поверхностью, км: 400 - орбита, откуда атмосферу
+ *        снимают в обыченном виде; 95 и 105 - тот же кадр у самой границы слоя
  */
-async function lookAlongHorizon(page: Page, along: number, ahead: number): Promise<void> {
+async function lookAlongHorizon(
+  page: Page,
+  along: number,
+  ahead: number,
+  altitude = 400,
+): Promise<void> {
   await page.evaluate(
-    ({ along, ahead }) => {
+    ({ along, ahead, altitude }) => {
       const sim = window.sim;
       sim.setDate('2026-08-14T12:00:00Z');
       sim.clock.paused = true;
@@ -72,9 +79,12 @@ async function lookAlongHorizon(page: Page, along: number, ahead: number): Promi
         ];
       };
 
-      sim.lookAt(point(along, earth.visualRadius + 400), point(along + ahead, earth.visualRadius));
+      sim.lookAt(
+        point(along, earth.visualRadius + altitude),
+        point(along + ahead, earth.visualRadius),
+      );
     },
-    { along, ahead },
+    { along, ahead, altitude },
   );
 
   // Экспозиция подтягивается полторы секунды, и меряем мы именно её результат.
@@ -83,6 +93,94 @@ async function lookAlongHorizon(page: Page, along: number, ahead: number): Promi
   await waitForStableExposure(page);
   await waitForFrames(page, 3);
 }
+
+/**
+ * Встать над полюсом, обращённым к Солнцу, и посмотреть на небо.
+ *
+ * В августе это северный полюс: там полярный день. Смотрим от антисолнечного
+ * азимута - диск Солнца остаётся за спиной и не засвечивает кадр, а косой
+ * свет сзади кладёт по горизонту длинный путь: небо над краем диска светится
+ * заметно поверх звёзд.
+ *
+ * @param altitude км над поверхностью (меш над полюсом сжат до полярного
+ *        радиуса - от него и считаем)
+ * @param pitch уклон взгляда вверх от горизонта, градусы
+ */
+async function lookUpPolarSky(page: Page, altitude: number, pitch: number): Promise<void> {
+  await page.evaluate(
+    ({ altitude, pitch }) => {
+      const sim = window.sim;
+      sim.setDate('2026-08-14T12:00:00Z');
+      sim.clock.paused = true;
+
+      const earth = sim.system.find('earth');
+      const e = earth.worldPosition;
+      const s = sim.sun.worldPosition;
+
+      let sx = s.x - e.x;
+      let sy = s.y - e.y;
+      let sz = s.z - e.z;
+      const sl = Math.hypot(sx, sy, sz);
+      sx /= sl;
+      sy /= sl;
+      sz /= sl;
+
+      // Полярная ось в координатах сцены: q·y, второй столбец матрицы
+      // поворота группы. Берём тот её конец, что обращён к Солнцу: там
+      // полярный день, и небо обязано быть.
+      const q = earth.group.quaternion;
+      let nx = 2 * (q.x * q.y - q.w * q.z);
+      let ny = 1 - 2 * (q.x * q.x + q.z * q.z);
+      let nz = 2 * (q.y * q.z + q.w * q.x);
+      const nl = Math.hypot(nx, ny, nz);
+      nx /= nl;
+      ny /= nl;
+      nz /= nl;
+      if (nx * sx + ny * sy + nz * sz < 0) {
+        nx = -nx;
+        ny = -ny;
+        nz = -nz;
+      }
+
+      // Азимут взгляда: проекция направления от Солнца, то есть спиной к нему.
+      let ux = -sx;
+      let uy = -sy;
+      let uz = -sz;
+      const dot = nx * ux + ny * uy + nz * uz;
+      ux -= nx * dot;
+      uy -= ny * dot;
+      uz -= nz * dot;
+      const ul = Math.hypot(ux, uy, uz);
+      ux /= ul;
+      uy /= ul;
+      uz /= ul;
+
+      // Высота отсчитана от настоящей поверхности: над полюсом меш - эллипсоид,
+      // его полярный радиус, умноженный на текущий множитель размеров.
+      const k = earth.visualRadius / earth.definition.radius;
+      const r = earth.definition.polarRadius * k + altitude;
+
+      // Вверх от нормали на pitch градусов: небо над горизонтом.
+      const a = (pitch * Math.PI) / 180;
+      const fx = nx * Math.cos(a) + ux * Math.sin(a);
+      const fy = ny * Math.cos(a) + uy * Math.sin(a);
+      const fz = nz * Math.cos(a) + uz * Math.sin(a);
+
+      const cx = e.x + nx * r;
+      const cy = e.y + ny * r;
+      const cz = e.z + nz * r;
+      sim.lookAt([cx, cy, cz], [cx + fx, cy + fy, cz + fz]);
+    },
+    { altitude, pitch },
+  );
+
+  // Экспозиция подтягивается полторы секунды, и меряем мы именно её результат.
+  await page.waitForTimeout(2500);
+  await waitForFrames(page, 3);
+}
+
+/** Узкая полоска в середине кадра: чистое небо, без земли и без углов. */
+const SKY_BAND = 0.08;
 
 test.describe('атмосфера', () => {
   test('над дневной стороной кайма голубая, у терминатора - красно-оранжевая', async ({
@@ -172,6 +270,75 @@ test.describe('атмосфера', () => {
     // Выше слоя воздуха нет: там только звёзды, и они в этот столбец не
     // попадают. Свечение, размазанное по всему небу, здесь бы и вылезло.
     expect(rows.sky).toBeLessThan(rows.limb * 0.15);
+
+    expectNoErrors(errors);
+  });
+});
+
+/**
+ * Подлёт вплотную к поверхности.
+ *
+ * Сто километров воздуха - ровно та граница, на которой оболочка слоя
+ * переключается на изнанку. Долгое время вместе с ней гас и весь слой:
+ * изнанка по глубине лежит за спиной планеты, тест глубины отбрасывал её
+ * фрагменты, и дымка выключалась в один кадр. Слой резал луч и по сфере
+ * экваториального радиуса, хотя меш планеты - эллипсоид: над полюсом
+ * поверхность на два десятка километров ниже, и там воздух кончался
+ * задолго до земли.
+ */
+test.describe('подлёт вплотную', () => {
+  // Тот же приём, что в тесте выше: полоска через середину кадра, а в ней
+  // - вечернее небо у терминатора. Кадр подобран зондом: с 91 градуса от
+  // подсолнечной точки полоска целиком в воздухе, без диска и засветки.
+  const BAND = 0.06;
+
+  // Здесь камера переставляется трижды, и после каждого шага ждём, пока
+  // устоится экспозиция, а потом снимаем кадр. На программном растре в CI
+  // это дольше двух минут, поэтому предел теста поднят.
+  test.setTimeout(300_000);
+
+  test('ниже 100 км дымка над терминатором не гаснет', async ({ page }) => {
+    const errors = await openScene(page);
+
+    // Снаружи слоя, 105 км: здесь дымка была видна и прежде - от этой
+    // яркости и считаем провал.
+    await lookAlongHorizon(page, 91, -2, 105);
+    const outside = await frameLight(page, BAND);
+    expect(outside.median, 'дымка над терминатором должна светиться').toBeGreaterThan(10);
+
+    // 95 км - те же пять километров ниже, кадр тот же. Воздуха в луче здесь
+    // не меньше, а больше: провал в темноту физически невозможен.
+    await lookAlongHorizon(page, 91, -2, 95);
+    const inside = await frameLight(page, BAND);
+    expect(inside.median, 'дымка на 95 км').toBeGreaterThan(outside.median * 0.5);
+
+    // Десять километров - сцена из ишью: провести на этой высоте сутки.
+    await lookAlongHorizon(page, 91, -2, 10);
+    const low = await frameLight(page, BAND);
+    expect(low.median, 'дымка на 10 км').toBeGreaterThan(outside.median * 0.5);
+    // И небо при этом голубое, а не чёрное: рассеивание коротких волн.
+    expect(low.red / low.blue, 'вечернее небо голубое').toBeLessThan(1);
+
+    expectNoErrors(errors);
+  });
+
+  test('над полюсом на 10 км небо есть', async ({ page }) => {
+    const errors = await openScene(page);
+
+    await lookAlongHorizon(page, 91, -2, 105);
+    const limb = await frameLight(page, BAND);
+    expect(limb.median, 'дымка над терминатором должна светиться').toBeGreaterThan(10);
+
+    // Меш Земли - сжатый эллипсоид: у полюса поверхность на 21,4 км ниже
+    // сферы, которой слой считал планету. Десять километров над полюсом -
+    // это одиннадцать километров «внутри» сферы, и прежний срез выбрасывал
+    // весь кадр: ни неба, ни горизонта. Полярный день - небо обязано быть,
+    // и в августе оно здесь голубое: Солнце за спиной, путь поперёк луча
+    // короткий, красная часть спектра до полюса доходит почти без потерь.
+    await lookUpPolarSky(page, 10, 8);
+    const pole = await frameLight(page, SKY_BAND);
+    expect(pole.median, 'небо над полюсом').toBeGreaterThan(10);
+    expect(pole.red / pole.blue, 'полярное небо голубое').toBeLessThan(1);
 
     expectNoErrors(errors);
   });
