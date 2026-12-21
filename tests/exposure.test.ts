@@ -135,6 +135,43 @@ describe('AdaptiveExposure', () => {
     expect(exposure.value / before).toBeLessThan(1.15);
     expect(exposure.value).toBeGreaterThan(before);
   });
+
+  it('уход из тёмного крупного плана в пустой космос возвращает экспозицию к базовой', () => {
+    // Тот самый «пепельный свет»: ночная сторона Луны на весь кадр раскрывает
+    // зрачок до предела. Дальше наблюдатель отворачивается к пустому небу -
+    // и прежде поправка залипала: пустой замер приходил как null, то есть
+    // «не мерили», и экспозиция держала 900-кратную поправку хоть вечно.
+    const exposure = new AdaptiveExposure();
+    settle(exposure, 1, 3e-5, 60);
+    expect(exposure.value).toBeGreaterThan(100);
+
+    // Пустой кадр (0) в течение минуты: экспозиция обязана прийти к базе.
+    const back = settle(exposure, 1, 0, 60);
+    expect(back).toBeCloseTo(1, 1);
+  });
+
+  it('уход от пересвеченного диска не оставляет шестикратной черноты', () => {
+    // Обратный сценарий: Солнце или Венера во весь кадр прижимают поправку
+    // к 1/6; после отлёта в пустоту затемнение обязано сойти.
+    const exposure = new AdaptiveExposure();
+    settle(exposure, 1, 20, 30);
+    expect(exposure.value).toBeLessThan(0.2);
+
+    const back = settle(exposure, 1, 0, 60);
+    expect(back).toBeGreaterThan(0.8);
+  });
+
+  it('пропуск замера поправку не трогает: крупный план держит раскрытие', () => {
+    // null - это «в этом кадре не мерили» (промежуток между замерами),
+    // и по сравнению с пустым кадром (0) он обязан вести себя иначе:
+    // ночная сторона Луны не гаснет от того, что замер ещё не наступил.
+    const exposure = new AdaptiveExposure();
+    settle(exposure, 1, 3e-5, 60);
+    const opened = exposure.value;
+
+    settle(exposure, 1, null, 10);
+    expect(exposure.value).toBeCloseTo(opened, 0);
+  });
 });
 
 describe('percentile', () => {

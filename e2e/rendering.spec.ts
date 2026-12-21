@@ -164,6 +164,39 @@ test.describe('рендеринг', () => {
     ).toBeGreaterThan(0.5);
   });
 
+  test('экспозиция не залипает после ухода из тёмного крупного плана в пустое небо', async ({
+    page,
+  }) => {
+    test.setTimeout(300_000);
+
+    await openScene(page);
+    await pauseAt(page, '2026-08-14T12:00:00Z');
+
+    // Тот же «пепельный свет», что в готовом виде: тёмная сторона Луны во
+    // весь кадр, зрачок раскрыт до предела.
+    await page.evaluate(() => window.sim.goTo('moon', 3.2, 170));
+    const night = await waitForStableExposure(page);
+    expect(night).toBeGreaterThan(50);
+
+    // Отвернуться от Луны в пустое небо. Не sim.lookAt() - тот обнуляет
+    // экспозицию, - а переставить камеру напрямую: проверяем именно судьбу
+    // поправки, накопленной на крупном плане.
+    await page.evaluate(() => {
+      const sim = window.sim;
+      const p = sim.flight.worldPosition;
+      const moon = sim.system.find('moon').worldPosition;
+      sim.flight.placeLookingAt(p.clone(), p.clone().add(p.clone().sub(moon)));
+    });
+
+    // Прежний пустой кадр приходил как «не мерили», и поправка оставалась
+    // при наблюдателе навечно: замер залипал на тех же сотнях, что и в
+    // крупном плане. Теперь экспозиция возвращается к базовой для одной
+    // астрономической единицы - около единицы.
+    const empty = await waitForStableExposure(page, 120_000);
+    expect(empty, 'экспозиция залипла на поправке тёмного крупного плана').toBeLessThan(3);
+    expect(empty).toBeGreaterThan(0.3);
+  });
+
   test('у Сатурна и Урана есть кольца, у Земли нет', async ({ page }) => {
     await openScene(page);
 
