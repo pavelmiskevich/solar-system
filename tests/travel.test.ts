@@ -112,6 +112,41 @@ describe('slerpDirection', () => {
     expect(Math.abs(middle.dot(from))).toBeLessThan(1e-6);
   });
 
+  it('у противоположных направлений в наклонной плоскости середина остаётся на сфере', () => {
+    const from = new Vector3(1, 1, 0).normalize();
+    const middle = slerpDirection(from, from.clone().negate(), 0.5);
+    expect(middle.length()).toBeCloseTo(1, 12);
+    expect(middle.dot(from)).toBeCloseTo(0, 12);
+  });
+
+  it('сохраняет плоскость и угол, даже если скалярное произведение округлилось до −1', () => {
+    const from = new Vector3(1, 0, 0);
+    const to = new Vector3(-1, 0, 1e-8).normalize();
+    const middle = slerpDirection(from, to, 0.5);
+    expect(middle.z).toBeCloseTo(1, 12);
+    expect(middle.x).toBeCloseTo(5e-9, 12);
+    expect(slerpDirection(from, to, 1).distanceTo(to)).toBeLessThan(1e-12);
+  });
+
+  it('при угле почти 180° последний шаг остаётся плавным и на наклонной оси', () => {
+    const from = new Vector3(2, 7, 9).normalize();
+    const to = from.clone().negate();
+    to.z += 1e-12;
+    to.normalize();
+    const step = 1e-8;
+    const before = slerpDirection(from, to, 1 - step);
+    expect(before.distanceTo(to)).toBeLessThan(Math.PI * step * 1.05);
+  });
+
+  it('за границами перелёта сохраняет начальное или конечное направление', () => {
+    const from = new Vector3(1, 0, 0);
+    for (const x of [1, 0, -1]) {
+      const to = new Vector3(x, 0.01, 0).normalize();
+      expect(slerpDirection(from, to, -0.1)).toEqual(from);
+      expect(slerpDirection(from, to, 1.1)).toEqual(to);
+    }
+  });
+
   /** Единичная пара с заданным скалярным произведением в наклонной плоскости. */
   function pairWithDot(dot: number): { from: Vector3; to: Vector3 } {
     const from = new Vector3(1, 0, 0);
@@ -136,7 +171,11 @@ describe('slerpDirection', () => {
     const cases: Array<{ name: string; from: Vector3; to: Vector3 }> = [
       // Вид из сценария затмения: азимут +180°, а возвышение не противоположное,
       // между направлениями 179°, скалярное произведение −0,99985.
-      { name: '179°', from: directionFromAngles(65, -63, new Vector3()), to: directionFromAngles(-115, 64, new Vector3()) },
+      {
+        name: '179°',
+        from: directionFromAngles(65, -63, new Vector3()),
+        to: directionFromAngles(-115, 64, new Vector3()),
+      },
       { name: '180° ровно', from: new Vector3(1, 0, 0), to: new Vector3(-1, 0, 0) },
       { name: '−0,9994 - выше порога', ...pairWithDot(-0.9994) },
       { name: '−0,9996 - ниже порога', ...pairWithDot(-0.9996) },
@@ -274,7 +313,7 @@ describe('pickBody', () => {
  * камера скачет на сотни миллионов километров, а лететь ей после этого от
  * точки, которой никогда не было (#226).
  */
-describe('начало перелёта после смены даты', () => {
+describe('перелёт к заданному виду', () => {
   /**
    * Заглушки на события. Полёт при создании подписывается на мышь и клавиатуру,
    * а больше ничего от страницы не берёт: здесь проверяется его математика.
@@ -362,44 +401,26 @@ describe('начало перелёта после смены даты', () => {
     expect(travel.isActive).toBe(false);
     expect(before).toBeCloseTo(ARRIVAL.distance, 0);
   });
-});
 
-/**
- * Перелёт с почти противоположной стороны (#258).
- *
- * Заданный вид азимутом −115° и возвышением 64° лежит в 179° от стартового
- * направления, а прежняя ветвь slerpDirection для dot < −0,9995 вела поворот
- * на π вокруг произвольной оси: прибытие выходило в −from с возвышением 63° -
- * промах 334 км, оставшийся после конца перелёта.
- */
-describe('перелёт с почти противоположной стороны (#258)', () => {
-  const listeners = { addEventListener() {}, removeEventListener() {} };
-  Object.assign(globalThis, { document: listeners, window: listeners });
-
-  const SUN = new Vector3(0, 0, 0);
-  const TARGET = new Vector3(150000000, 0, 0);
-  const RADIUS = 6378.137;
-  const DISTANCE = RADIUS * 3;
-
-  it('прилетает точно в заданную точку вида, а не в −from', () => {
+  it('после перелёта на 179° камера приходит в заданный вид затмения (#258)', () => {
+    const earth = body('earth', new Vector3(150000000, 0, 0), 6378.137);
+    const distance = earth.radius * 3;
     const start = directionFromAngles(65, -63, new Vector3())
       .normalize()
-      .multiplyScalar(DISTANCE)
-      .add(TARGET);
+      .multiplyScalar(distance)
+      .add(earth.worldPosition);
     const direction = directionFromAngles(-115, 64, new Vector3()).normalize();
-    const arrival = TARGET.clone().addScaledVector(direction, DISTANCE);
+    const arrival = earth.worldPosition.clone().addScaledVector(direction, distance);
 
     const travel = new TravelController();
-    const flight = new FlightControls(listeners as unknown as HTMLElement);
-    flight.worldPosition.copy(start);
+    const flight = flightAt(start);
 
-    travel.start({ id: 'earth', name: 'earth', worldPosition: TARGET.clone(), radius: RADIUS },
-      flight.worldPosition, SUN, { direction, distance: DISTANCE });
+    travel.start(earth, flight.worldPosition, SUN, { direction, distance });
     for (let frame = 0; travel.isActive && frame < 1000; frame += 1) {
       travel.update(1 / 60, flight, SUN);
     }
 
-    const d = flight.worldPosition.clone().sub(TARGET).normalize();
+    const d = flight.worldPosition.clone().sub(earth.worldPosition).normalize();
     expect(travel.isActive).toBe(false);
     expect(Math.atan2(d.x, d.z) / DEG).toBeCloseTo(-115, 6);
     expect(Math.asin(d.y) / DEG).toBeCloseTo(64, 6);
