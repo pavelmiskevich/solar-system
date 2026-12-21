@@ -9,8 +9,9 @@ import {
   slerpDirection,
   travelDuration,
 } from '../src/camera/travel';
+import { directionFromAngles } from '../src/camera/viewPresenter';
 import { pickBody, type PickCandidate } from '../src/ui/picking';
-import { AU } from '../src/core/units';
+import { AU, DEG } from '../src/core/units';
 
 describe('travelDuration', () => {
   it('короткий прыжок укладывается в нижнюю границу', () => {
@@ -109,6 +110,106 @@ describe('slerpDirection', () => {
 
     expect(middle.length()).toBeCloseTo(1, 9);
     expect(Math.abs(middle.dot(from))).toBeLessThan(1e-6);
+  });
+
+  it('у противоположных направлений в наклонной плоскости середина остаётся на сфере', () => {
+    const from = new Vector3(1, 1, 0).normalize();
+    const middle = slerpDirection(from, from.clone().negate(), 0.5);
+    expect(middle.length()).toBeCloseTo(1, 12);
+    expect(middle.dot(from)).toBeCloseTo(0, 12);
+  });
+
+  it('сохраняет плоскость и угол, даже если скалярное произведение округлилось до −1', () => {
+    const from = new Vector3(1, 0, 0);
+    const to = new Vector3(-1, 0, 1e-8).normalize();
+    const middle = slerpDirection(from, to, 0.5);
+    expect(middle.z).toBeCloseTo(1, 12);
+    expect(middle.x).toBeCloseTo(5e-9, 12);
+    expect(slerpDirection(from, to, 1).distanceTo(to)).toBeLessThan(1e-12);
+  });
+
+  it('при угле почти 180° последний шаг остаётся плавным и на наклонной оси', () => {
+    const from = new Vector3(2, 7, 9).normalize();
+    const to = from.clone().negate();
+    to.z += 1e-12;
+    to.normalize();
+    const step = 1e-8;
+    const before = slerpDirection(from, to, 1 - step);
+    expect(before.distanceTo(to)).toBeLessThan(Math.PI * step * 1.05);
+  });
+
+  it('за границами перелёта сохраняет начальное или конечное направление', () => {
+    const from = new Vector3(1, 0, 0);
+    for (const x of [1, 0, -1]) {
+      const to = new Vector3(x, 0.01, 0).normalize();
+      expect(slerpDirection(from, to, -0.1)).toEqual(from);
+      expect(slerpDirection(from, to, 1.1)).toEqual(to);
+    }
+  });
+
+  /** Единичная пара с заданным скалярным произведением в наклонной плоскости. */
+  function pairWithDot(dot: number): { from: Vector3; to: Vector3 } {
+    const from = new Vector3(1, 0, 0);
+    const u = new Vector3(0, 0.6, 0.8).normalize();
+    const angle = Math.acos(dot);
+    const to = from.clone()
+      .multiplyScalar(Math.cos(angle))
+      .addScaledVector(u, Math.sin(angle))
+      .normalize();
+    return { from, to };
+  }
+
+  /**
+   * Почти противоположные направления (#258).
+   *
+   * Прежняя ветвь для dot < −0,9995 всегда вела поворот на π вокруг
+   * произвольной оси, и при t = 1 выходило −from вместо to даже при угле
+   * 179°: промах в заданный вид оставался после конца перелёта. Теперь
+   * фактические плоскость и угол считаются везде, где дуга существует.
+   */
+  it('у почти противоположных берёт фактическую плоскость и фактический угол', () => {
+    const cases: Array<{ name: string; from: Vector3; to: Vector3 }> = [
+      // Вид из сценария затмения: азимут +180°, а возвышение не противоположное,
+      // между направлениями 179°, скалярное произведение −0,99985.
+      {
+        name: '179°',
+        from: directionFromAngles(65, -63, new Vector3()),
+        to: directionFromAngles(-115, 64, new Vector3()),
+      },
+      { name: '180° ровно', from: new Vector3(1, 0, 0), to: new Vector3(-1, 0, 0) },
+      { name: '−0,9994 - выше порога', ...pairWithDot(-0.9994) },
+      { name: '−0,9996 - ниже порога', ...pairWithDot(-0.9996) },
+    ];
+
+    for (const c of cases) {
+      const total = c.from.angleTo(c.to);
+      const normal = new Vector3().crossVectors(c.from, c.to);
+      const plane = normal.lengthSq() > 1e-12 ? normal.normalize() : null;
+      let previous = slerpDirection(c.from, c.to, 0);
+
+      for (let i = 1; i <= 100; i += 1) {
+        const t = i / 100;
+        const v = slerpDirection(c.from, c.to, t);
+        const where = `${c.name}, t = ${t}`;
+
+        expect(v.length(), where).toBeCloseTo(1, 9);
+
+        // Непрерывность последних шагов: скачок за кадр не длиннее дуги,
+        // которую камера проходит за этот кадр.
+        if (t > 0.9) {
+          expect(v.distanceTo(previous), where).toBeLessThan((total / 100) * 1.05 + 1e-9);
+        }
+
+        // Дуга лежит в плоскости векторов, а не в первой попавшейся.
+        if (plane) {
+          expect(Math.abs(v.dot(plane)), where).toBeLessThan(1e-6);
+        }
+        previous = v;
+      }
+
+      expect(slerpDirection(c.from, c.to, 0).angleTo(c.from), c.name).toBeLessThan(1e-7);
+      expect(slerpDirection(c.from, c.to, 1).angleTo(c.to), c.name).toBeLessThan(1e-7);
+    }
   });
 });
 
@@ -212,7 +313,7 @@ describe('pickBody', () => {
  * камера скачет на сотни миллионов километров, а лететь ей после этого от
  * точки, которой никогда не было (#226).
  */
-describe('начало перелёта после смены даты', () => {
+describe('перелёт к заданному виду', () => {
   /**
    * Заглушки на события. Полёт при создании подписывается на мышь и клавиатуру,
    * а больше ничего от страницы не берёт: здесь проверяется его математика.
@@ -299,5 +400,30 @@ describe('начало перелёта после смены даты', () => {
 
     expect(travel.isActive).toBe(false);
     expect(before).toBeCloseTo(ARRIVAL.distance, 0);
+  });
+
+  it('после перелёта на 179° камера приходит в заданный вид затмения (#258)', () => {
+    const earth = body('earth', new Vector3(150000000, 0, 0), 6378.137);
+    const distance = earth.radius * 3;
+    const start = directionFromAngles(65, -63, new Vector3())
+      .normalize()
+      .multiplyScalar(distance)
+      .add(earth.worldPosition);
+    const direction = directionFromAngles(-115, 64, new Vector3()).normalize();
+    const arrival = earth.worldPosition.clone().addScaledVector(direction, distance);
+
+    const travel = new TravelController();
+    const flight = flightAt(start);
+
+    travel.start(earth, flight.worldPosition, SUN, { direction, distance });
+    for (let frame = 0; travel.isActive && frame < 1000; frame += 1) {
+      travel.update(1 / 60, flight, SUN);
+    }
+
+    const d = flight.worldPosition.clone().sub(earth.worldPosition).normalize();
+    expect(travel.isActive).toBe(false);
+    expect(Math.atan2(d.x, d.z) / DEG).toBeCloseTo(-115, 6);
+    expect(Math.asin(d.y) / DEG).toBeCloseTo(64, 6);
+    expect(flight.worldPosition.distanceTo(arrival)).toBeLessThan(1);
   });
 });
