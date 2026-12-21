@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PerspectiveCamera, Vector3 } from 'three';
 
-import { julianDayFromDate } from '../src/core/units';
+import { SUN_RADIUS, julianDayFromDate } from '../src/core/units';
 import { MOON_MASS_FRACTION } from '../src/data/bodies';
 import { SatelliteOrbits } from '../src/scene/satelliteOrbits';
 import { SIZE_PRESETS, SolarSystem, type Body } from '../src/scene/system';
@@ -12,9 +12,6 @@ import { SIZE_PRESETS, SolarSystem, type Body } from '../src/scene/system';
  */
 
 const JD = julianDayFromDate(new Date('2026-11-28T00:00:00Z'));
-
-/** Видимый радиус Солнца, км: здесь он нужен только освещению. */
-const SUN_RADIUS = 696_000;
 
 function sceneAt(k: number, jd = JD): SolarSystem {
   const system = new SolarSystem();
@@ -88,7 +85,7 @@ describe('множитель размеров', () => {
     // Раздутый радиус на настоящем расстоянии при ×100 делал лунную ночь днём.
     const strength = (k: number) => {
       const system = sceneAt(k);
-      system.updateLighting(new Vector3(), SUN_RADIUS * k, 0, new PerspectiveCamera());
+      system.updateLighting(new Vector3(), 0, new PerspectiveCamera());
       return system.find('moon')!.mesh.material.uniforms.uSecondStrength!.value as number;
     };
     const real = strength(1);
@@ -101,6 +98,27 @@ describe('множитель размеров', () => {
       expect(strength(k) / real, `×${k}`).toBeLessThan(1.1);
     }
   });
+
+  it.each(SIZE_PRESETS)(
+    'при ×%d расчёт затмений видит настоящий радиус и расстояние до Солнца',
+    (k) => {
+      // Угловой размер Солнца на небе не зависит от ползунка размеров: тени
+      // решаются им, и раздутый радиус в шейдере при ×10 оставлял от полного
+      // затмения проценты затемнения. Как бы ни вызывали освещение, данные
+      // у теней должны оставаться физическими.
+      const system = sceneAt(k);
+      system.updateLighting(new Vector3(), 0, new PerspectiveCamera());
+
+      const earth = system.find('earth')!;
+      expect(earth.mesh.material.uniforms.uSunRadius!.value, 'поверхность').toBe(SUN_RADIUS);
+
+      const air = earth.atmosphere!.mesh.material.uniforms;
+      expect(air.uSunRadius!.value, 'слой рассеяния').toBe(SUN_RADIUS);
+      // Слой живёт в настоящих километрах, и межпланетное расстояние в них
+      // настоящее: раздувание его не трогает.
+      expect(air.uSunDistance!.value).toBeCloseTo(earth.group.position.length(), 3);
+    },
+  );
 
   it.each(SIZE_PRESETS)('при ×%d спутник стоит на линии своей орбиты', (k) => {
     const system = sceneAt(k);

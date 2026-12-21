@@ -7,9 +7,6 @@ import { PlanetRings, packBands } from '../src/scene/rings';
 import { SolarSystem } from '../src/scene/system';
 import ringFrag from '../src/shaders/ring.frag.glsl?raw';
 
-/** Видимый радиус Солнца, км: в этих проверках размеры не раздуваются. */
-const SUN_RADIUS = 696_000;
-
 const saturn = APPEARANCE.saturn!.rings!;
 const uranus = APPEARANCE.uranus!.rings!;
 
@@ -155,7 +152,7 @@ describe('кольца к Солнцу', () => {
     // Начало координат сцены совпадает с Солнцем: тогда позиция в сцене и есть
     // мировая. Кадровый цикл делает то же самое, только относительно камеры.
     for (const body of system.bodies) body.group.position.copy(body.worldPosition);
-    system.updateLighting(new Vector3(0, 0, 0), SUN_RADIUS, 0, new PerspectiveCamera());
+    system.updateLighting(new Vector3(0, 0, 0), 0, new PerspectiveCamera());
     return system;
   }
 
