@@ -344,15 +344,16 @@ function hintOf(event: AstronomicalEvent, sky: ParadeSky): string {
 }
 
 /**
- * Ключ строки: род и час. У затмений спутников ещё и участники: тени Ио и
- * Европы могут лечь на Юпитер в один и тот же час, и ключ у двух строк
- * совпал бы.
+ * Ключ строки: род, участники и час.
+ *
+ * Участники обязательны у всех родов, а не у одних только спутников: тени Ио
+ * и Европы ложатся на Юпитер в один и тот же час, а сближения разных пар планет
+ * случаются в одном часе UTC. Без тел ключа двух строк совпадают, и вторая
+ * строка исчезает в visibleRows (#295).
  */
 function rowId(event: AstronomicalEvent): string {
   const hour = dateFromJulianDay(event.jd).toISOString().slice(0, 13);
-  return isSatelliteKind(event.kind)
-    ? `${event.kind}-${event.bodies.join('-')}-${hour}`
-    : `${event.kind}-${hour}`;
+  return `${event.kind}-${event.bodies.join('-')}-${hour}`;
 }
 
 function isSatelliteKind(kind: AstronomicalEvent['kind']): boolean {
