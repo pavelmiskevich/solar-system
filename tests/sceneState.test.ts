@@ -151,6 +151,19 @@ describe('состояние сцены в адресе', () => {
     expect(decodeSceneState('?greeting=PRIMER').greeting).toBe('primer');
     expect(decodeSceneState('?greeting=no-such&p=1').paused).toBe(true);
   });
+
+  it('пределы расстояния в ссылке совпадают с пределами камеры', () => {
+    // Камера отпускает привязку к телу дальше тысячи его радиусов и выталкивает
+    // ближе 1,15 на это число. Распакованная камера уезжает в сцену как есть,
+    // поэтому ссылка «/?b=sun&r=1500» теряла привязку и орбиту на первом же
+    // кадре: границы разбора обязаны лежать внутри тех же чисел.
+    expect(decodeSceneState('?b=sun&r=1500').view).toMatchObject({ kind: 'body', radii: 1000 });
+    expect(decodeSceneState('?b=mars&r=1e9').view).toMatchObject({ radii: 1000 });
+    expect(decodeSceneState('?b=mars&r=1.05').view).toMatchObject({ radii: 1.15 });
+    expect(decodeSceneState('?b=mars&r=1e-9').view).toMatchObject({ radii: 1.15 });
+    // Внутри пределов число не трогается.
+    expect(decodeSceneState('?b=mars&r=999.5').view).toMatchObject({ radii: 999.5 });
+  });
 });
 
 describe('скорость времени в адресе (#166)', () => {

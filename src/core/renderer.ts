@@ -174,8 +174,12 @@ export class Viewport {
   }
 
   readonly resize = (): void => {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    // Свёрнутое окно или скрытый iframe дают нулевой размер: нуль в aspect -
+    // это NaN, в буферы композитора - 0×0, а в Sun и BodyPoint - Infinity
+    // радиан на пиксель. Минимальный кадр в пиксель безвреден: в таком окне
+    // всё равно ничего не видно, зато числа остаются годными.
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
 
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(w, h);
@@ -269,6 +273,13 @@ export class Viewport {
   dispose(): void {
     window.removeEventListener('resize', this.resize);
     this.densityQuery?.removeEventListener('change', this.onDensityChange);
+    // Композитор освобождает только свои буферы и copyPass; проходы, которые
+    // ему добавили, оставались бы на видеокарте: у bloom это одиннадцать
+    // render-таргетов и семь материалов, у экспозиции и вывода - по материалу.
+    for (const pass of [this.renderPass, this.exposurePass, this.bloom, this.outputPass]) {
+      pass.dispose?.();
+    }
+    this.pixelRatioListeners.clear();
     this.composer.dispose();
     this.renderer.dispose();
   }
