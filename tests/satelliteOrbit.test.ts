@@ -87,11 +87,31 @@ describe('линия орбиты Луны', () => {
       const points = sampleMoonOrbit(jd, SEGMENTS);
 
       // Не только в начале выборки: доли оборота между узлами ломаной -
-      // как раз то место, где грубая линия разошлась бы с телом.
-      for (const fraction of [0, 0.137, 0.5, 0.923]) {
+      // как раз то место, где грубая линия разошлась бы с телом. Выборка
+      // симметрична дате, поэтому моменты охватывают и прошлое, и будущее:
+      // Луна обязана сидеть на линии, а не торчать на её краю.
+      for (const fraction of [-0.5, -0.137, 0, 0.253, 0.5]) {
         const moon = moonPositionAt(jd + fraction * SIDEREAL_MONTH);
 
         expect(distanceToPolyline(moon, points)).toBeLessThan(MOON.radius);
+      }
+    }
+  });
+
+  it('короткий шаг даты без пересборки не отрывает линию от Луны', () => {
+    // Сцена перестраивает линию, только когда дата ушла от даты построения
+    // дальше половины суток (MOON_DRIFT в satelliteOrbits.ts). До тех пор
+    // Луна обязана оставаться на линии - в том числе при ходе назад.
+    for (const jd of [JD_J2000, JD_J2000 + 4000.5, JD_J2000 + 9731.25]) {
+      const points = sampleMoonOrbit(jd, SEGMENTS);
+
+      for (const drift of [-0.4, -0.1, 0.4]) {
+        const moon = moonPositionAt(jd + drift);
+
+        // Хорда ломаной отходит от возмущённой орбиты максимум на десятки
+        // километров; тысячи километров здесь - это шов возмущений, лёгший
+        // на самое тело (#306).
+        expect(distanceToPolyline(moon, points)).toBeLessThan(200);
       }
     }
   });
