@@ -434,6 +434,19 @@
       .help-keys { white-space: nowrap; }
       .help-what { color: var(--ui-dim); }
 
+      /*
+       * Строки с виджетами - не строки клавиш.
+       *
+       * Панель даты и ползунок скорости - по одному элементу в строке. В
+       * сетке `.help-row` с колонкой клавиш им доставалась первая колонка
+       * (130 px, на телефоне 104): поле даты выпирало за ряд, подписи
+       * ползунка наезжали друг на друга. Виджету нужна вся ширина колонки.
+       */
+      .help-widget {
+        padding: 3px 0;
+        font-size: 12.5px;
+      }
+
       .overlay-card kbd {
         display: inline-block;
         min-width: 20px;
@@ -1167,6 +1180,11 @@
         transform: translateX(-50%);
         white-space: nowrap;
       }
+      /*
+       * Первая подпись стоит у начала дорожки: сдвиг на полширины уводил
+       * её за левый край колонки, к полю даты.
+       */
+      .time-slider-mark:first-child { transform: none; }
       /* Конец ползунка */
 
       /*
@@ -1232,7 +1250,9 @@
           justify-content: flex-end;
           gap: 12px;
         }
-        .help-row { grid-template-columns: 104px 1fr; font-size: 12px; }
+        .help-row { grid-template-columns: 104px 1fr; }
+        .help-row,
+        .help-widget { font-size: 12px; }
         .help-columns { grid-template-columns: 1fr; }
       }
 

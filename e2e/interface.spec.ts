@@ -472,6 +472,58 @@ test.describe('интерфейс', () => {
     await expect(hud).toContainText('пауза');
   });
 
+  test('панель даты и ползунок скорости занимают всю колонку справки', async ({ page }) => {
+    // Панель даты и ползунок стояли в сетке `.help-row` - сетке строк
+    // «клавиши | пояснение» с первой колонкой в 130 px (104 на телефоне).
+    // Единственный дочерний элемент попадал именно в неё: поле даты
+    // выпирало за ряд, ряд кнопок сжимался, а подписи «час» и «сутки»
+    // наезжали друг на друга. Виджету нужна вся ширина колонки.
+    for (const { width, height } of [
+      { width: 1280, height: 720 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize({ width, height });
+      await openScene(page, { keepHelp: true });
+
+      const layout = await page.evaluate(() => {
+        const box = (element: Element) => {
+          const rect = element.getBoundingClientRect();
+          return { x: rect.x, right: rect.right, width: rect.width };
+        };
+        const datePanel = document.querySelector('#date-panel-container .date-panel')!;
+        const section = datePanel.closest('section')!;
+        return {
+          heading: box(section.querySelector('h2')!),
+          datePanel: box(datePanel),
+          slider: box(document.querySelector('#time-slider-container .time-slider-wrapper')!),
+          steps: [...document.querySelectorAll('#date-panel-container .date-step')].map(box),
+          marks: [...document.querySelectorAll('#time-slider-container .time-slider-mark')]
+            .map(box)
+            .sort((a, b) => a.x - b.x),
+        };
+      });
+
+      // Оба виджета - во всю колонку, как заголовок раздела, а не в 130 px.
+      expect(layout.datePanel.width).toBeGreaterThanOrEqual(layout.heading.width - 1);
+      expect(layout.slider.width).toBeGreaterThanOrEqual(layout.heading.width - 1);
+
+      // Кнопки шага не вылезают за контейнер.
+      for (const step of layout.steps) {
+        expect(step.x).toBeGreaterThanOrEqual(layout.datePanel.x - 0.5);
+        expect(step.right).toBeLessThanOrEqual(layout.datePanel.right + 0.5);
+      }
+
+      // Подписи ползунка целиком внутри дорожки и не перекрываются.
+      for (const mark of layout.marks) {
+        expect(mark.x).toBeGreaterThanOrEqual(layout.slider.x - 0.5);
+        expect(mark.right).toBeLessThanOrEqual(layout.slider.right + 0.5);
+      }
+      for (let i = 1; i < layout.marks.length; i += 1) {
+        expect(layout.marks[i - 1]!.right).toBeLessThanOrEqual(layout.marks[i]!.x + 0.5);
+      }
+    }
+  });
+
   test('ползунок скорости времени меняет масштаб и показывает его в HUD', async ({ page }) => {
     await openScene(page);
 
