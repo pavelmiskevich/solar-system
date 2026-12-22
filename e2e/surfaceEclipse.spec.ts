@@ -1,6 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 
-import { expectNoErrors, frameLight, openScene, waitForFrames } from './helpers';
+import {
+  expectNoErrors,
+  frameLight,
+  openScene,
+  waitForFrames,
+  waitForStableExposure,
+} from './helpers';
 
 /**
  * Затмение глазами наблюдателя на планете.
@@ -75,7 +81,9 @@ async function lookAtSunFrom(page: Page, point: Vec, fovDeg = 6): Promise<void> 
   );
 
   // Экспозиция подтягивается полторы секунды; без паузы мерили бы полпути.
-  await page.waitForTimeout(2500);
+  // Ждём стабильность по кадрам, а не настенную паузу: на подвешенном растере
+  // секундомер соврёт (#305).
+  await waitForStableExposure(page);
   await waitForFrames(page, 3);
 }
 
@@ -161,7 +169,9 @@ test.describe('затмение с поверхности планеты', () =>
     await page.getByRole('button', { name: /Виды/ }).click();
     await page.locator('[data-scenario="io-eclipse-from-jupiter"]').click();
     expect(await page.evaluate(() => window.sim.system.getSizeExaggeration())).toBe(1);
-    await page.waitForTimeout(1500);
+    // Вид переставляет наблюдателя и осветляет кадр: ждём устоявшуюся
+    // экспозицию по кадрам, а не настенную паузу (#305).
+    await waitForStableExposure(page);
     await waitForFrames(page, 3);
 
     // Камеру ставит на саму планету: до центра Юпитера чуть больше его
@@ -199,7 +209,9 @@ test.describe('затмение с поверхности планеты', () =>
     await page.evaluate(() => {
       window.sim.viewport.baseFov = 6;
     });
-    await page.waitForTimeout(2500);
+    // Кадр меряется при устоявшейся экспозиции: ждём её по кадрам, а не
+    // настенную паузу (#305).
+    await waitForStableExposure(page);
     await waitForFrames(page, 3);
     // Диск 24 px: при fov 6° на вьюпорте 600 px радиус Ио ~30 px, поэтому
     // затмённый кадр - сплошное тело; в контрольном в диск входят Солнце
