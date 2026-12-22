@@ -30,6 +30,15 @@ function satellites(system: SolarSystem): { body: Body; host: Body }[] {
 }
 
 describe('множитель размеров', () => {
+  it('все тела делят одну сферу: геометрия не зависит от радиуса', () => {
+    // Размер задаётся масштабом группы, поэтому копия сферы 128×64 на каждое
+    // из двух десятков тел - это десятки мегабайт буферов ни ради чего.
+    const system = new SolarSystem();
+
+    const first = system.bodies[0]!.mesh.geometry;
+    for (const body of system.bodies) expect(body.mesh.geometry).toBe(first);
+  });
+
   it.each(SIZE_PRESETS)('при ×%d ни один спутник не лежит внутри своей планеты', (k) => {
     const system = sceneAt(k);
     const pairs = satellites(system);
