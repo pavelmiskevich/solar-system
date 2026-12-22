@@ -59,7 +59,15 @@ float eclipseCoverage(vec3 point, vec3 toSun, float sunDistance, float sunRadius
   // Тело за Солнцем ничего не заслоняет, а нулевое расстояние - это мы сами.
   if (casterDistance < 1.0 || casterDistance > sunDistance) return 0.0;
 
-  float separation = acos(clamp(dot(toCaster / casterDistance, toSun / sunDistance), -1.0, 1.0));
+  // Угловое расстояние центров. acos от скалярного произведения губителен
+  // в float32: cos θ ≈ 1 − θ²/2, углы меньше 3,4·10⁻⁴ рад схлопываются в
+  // единицу, а округление dot раздувает угол до 5·10⁻⁴ - для Солнца глазами
+  // Урана и дальше это вся ширина полутени, и тени спутников идут ступенями
+  // и мерцают. Формула половинного угла держит точность float32 до 1e-7 рад
+  // (#291).
+  vec3 u = toCaster / casterDistance;
+  vec3 v = toSun / sunDistance;
+  float separation = 2.0 * asin(clamp(length(u - v) * 0.5, 0.0, 1.0));
   float sunAngle = asin(clamp(sunRadius / sunDistance, 0.0, 1.0));
   float casterAngle = asin(clamp(caster.w / casterDistance, 0.0, 1.0));
 
