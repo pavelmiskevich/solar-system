@@ -46,6 +46,33 @@ async function expectOnScene(page: Page, points: Point[]): Promise<void> {
   }
 }
 
+/**
+ * Помечает первую подпись, по которой мышь проходит, атрибутом клика и
+ * возвращает имя её тела - или `null`, если свободных подписей нет.
+ *
+ * Подписи переставляются вместе с телами, и после поворота нельзя заранее
+ * сказать, какая уедет под колонку кнопок. Поэтому ищется та, что свободна
+ * сейчас, - по тем же приметам, что и `coverOfLabel` для одной названной.
+ * Кликают потом по атрибуту: локатор дожидается, пока подпись замрёт после
+ * инерции поворота, иначе щелчок уходит в небо под уехавшей целью.
+ */
+async function markClickableLabel(page: Page): Promise<string | null> {
+  return page.evaluate(() => {
+    for (const element of [...document.querySelectorAll<HTMLElement>('.label')]) {
+      const name = (element.querySelector('b')?.textContent ?? '').trim();
+      if (!name || element.hasAttribute('data-test-click')) continue;
+      const box = element.getBoundingClientRect();
+      if (box.width < 4 || box.height < 4) continue;
+      const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      if (top !== null && (top === element || element.contains(top))) {
+        element.setAttribute('data-test-click', '');
+        return name;
+      }
+    }
+    return null;
+  });
+}
+
 /** Расстояние до тела, вокруг которого ходит камера, км. */
 async function orbitRadius(page: Page): Promise<number> {
   return page.evaluate(() => window.sim.orbit.radius as number);
@@ -187,6 +214,39 @@ test.describe('сенсорное управление', () => {
     // захваченным полёт перестал бы слушаться пальца.
     expect(await page.evaluate(() => window.sim.flight.isLocked)).toBe(false);
     expect(await page.evaluate(() => document.pointerLockElement === null)).toBe(true);
+
+    expectNoErrors(errors);
+  });
+
+  /*
+   * Путь протаскивания не переживает свой жест (#282).
+   *
+   * Протаскивание пальцем щелчка не даёт: оно кончается движением, и гасить
+   * нечего. Оставшись за границами жеста, путь гасил уже чужой щелчок - тот,
+   * которым начинается следующий. На смешанном устройстве таким щелчком
+   * оказывается первый щелчок мышью по подписи: тело под курсором не
+   * выбиралось, и человек замечал это только со второй попытки.
+   */
+  test('щелчок мышью по подписи после поворота пальцем летит к телу', async ({ page }) => {
+    const errors = await openScene(page);
+
+    const from: Point = { x: 200, y: 260 };
+    const to: Point = { x: 200, y: 520 };
+    await expectOnScene(page, [from, to]);
+    await gesture(page, [from], [to]);
+
+    // Подпись берётся та, до которой есть дело сейчас: поворот уносит тела по
+    // всему кадру, и заранее выбранная уехала бы под колонку кнопок.
+    const name = await markClickableLabel(page);
+    expect(name, 'в кадре нет подписи, по которой можно щёлкнуть').not.toBeNull();
+
+    await page.locator('[data-test-click]').click();
+    await waitForFrames(page, 2);
+
+    expect(
+      await page.evaluate(() => window.sim.travel.targetId),
+      `щелчок по подписи «${name}» проглочен`,
+    ).not.toBeNull();
 
     expectNoErrors(errors);
   });
