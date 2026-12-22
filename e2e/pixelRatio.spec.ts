@@ -98,3 +98,80 @@ test.describe('смена плотности пикселей', () => {
     expect(now.asteroids).toBeCloseTo(1.5);
   });
 });
+
+/*
+ * Точки-билборды далёких планет и нижняя граница короны Солнца считают
+ * угловой размер делением на переданную высоту кадра. Если передать высоту
+ * буфера в физических пикселях, на Retina билборды вдвое мельче, а при
+ * срезе качества внезапно вырастают - звёзды так не делают: их размер в
+ * шейдере умножается на uPixelRatio и привязан к CSS-пикселям.
+ */
+
+/**
+ * Метрики двух билбордов в пересчёте на CSS-пиксель.
+ *
+ * Абсолютный размер короны выразить нельзя (её геометрия знает константы
+ * модуля), поэтому метрика - масштаб, поделённый на угловой радиан кадра:
+ * константы сокращаются при сравнении конфигураций, а зависимость от
+ * плотности остаётся. Планеты берутся внешними: отCamera в ~30 а.е. их диски
+ * заметно меньше пикселя, и нижней границей правит фотометрическая шкала.
+ */
+async function billboardMetrics(page: Page) {
+  return page.evaluate(() => {
+    const sim = window.sim;
+    const fovRad = (sim.viewport.camera.fov * Math.PI) / 180;
+    const radiansPerPixel = fovRad / sim.viewport.renderer.domElement.clientHeight;
+
+    const coronaDistance = sim.sun.group.position.length();
+    const coronaMetric = (sim.sun.corona.scale.x * (1 / radiansPerPixel)) / coronaDistance;
+
+    for (const id of ['jupiter', 'saturn', 'uranus', 'neptune']) {
+      const point = sim.system.find(id)?.point;
+      if (!point?.mesh.visible) continue;
+      return {
+        id,
+        planetPx: point.mesh.scale.x / point.mesh.position.length() / radiansPerPixel,
+        coronaMetric,
+      };
+    }
+    throw new Error('ни одна внешняя планета не рисуется точкой');
+  });
+}
+
+test.describe('билборды Солнца и планет живут в CSS-пикселях', () => {
+  test.use({ deviceScaleFactor: 2, viewport: { width: 1200, height: 800 } });
+
+  test('плотность пикселей и ступень качества не меняют их размер', async ({ page }) => {
+    await openAtFullResolution(page);
+    // Часы прочь: планеты за прогоны не сдвигаются, и метрики совпадают
+    // вплоть до цифр порядка машинного epsilon.
+    await page.evaluate(() => {
+      window.sim.clock.paused = true;
+      // 30 а.е. от Солнца: естественная корона там ~0,4 пикселя, и нижней
+      // границе 2,5 пикселя есть что делать; внешние планеты - точки.
+      window.sim.lookAt([30 * 1.496e8, 0, 0]);
+    });
+    await waitForFrames(page, 3);
+    const atDensity2 = await billboardMetrics(page);
+
+    // Тот же приём, что выше: headless не умеет переезд между экранами,
+    // плотность подменяется в странице, событие посылается руками.
+    await page.evaluate(() => {
+      Object.defineProperty(window, 'devicePixelRatio', { value: 1, configurable: true });
+      window.dispatchEvent(new Event('resize'));
+    });
+    await waitForFrames(page, 3);
+    const atDensity1 = await billboardMetrics(page);
+    expect(atDensity1.id).toBe(atDensity2.id);
+
+    await page.evaluate(() => window.sim.viewport.setResolutionScale(0.75));
+    await waitForFrames(page, 3);
+    const atQualityCut = await billboardMetrics(page);
+
+    // На дефектной базе отношения равны 2 и 4/3: размер привязан к буферу.
+    expect(atDensity1.planetPx / atDensity2.planetPx).toBeCloseTo(1, 6);
+    expect(atDensity1.coronaMetric / atDensity2.coronaMetric).toBeCloseTo(1, 6);
+    expect(atQualityCut.planetPx / atDensity1.planetPx).toBeCloseTo(1, 6);
+    expect(atQualityCut.coronaMetric / atDensity1.coronaMetric).toBeCloseTo(1, 6);
+  });
+});

@@ -107,6 +107,11 @@ export class Sun {
     this.surface.scale.setScalar(value);
   }
 
+  /**
+   * @param viewportHeightPx высота кадра в CSS-пикселях - не буфера: нижняя
+   *        граница короны обязана держать 2,5 пикселя экрана при любой
+   *        плотности и ступени качества, как точки звёзд (#292)
+   */
   update(elapsed: number, camera: PerspectiveCamera, viewportHeightPx: number): void {
     this.surface.material.uniforms.uTime!.value = elapsed;
     this.corona.material.uniforms.uTime!.value = elapsed;

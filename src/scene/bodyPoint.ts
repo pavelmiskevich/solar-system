@@ -114,6 +114,8 @@ export class BodyPoint {
    * @param bodyRadiusKm видимый радиус тела
    * @param distanceToSunKm расстояние тела от Солнца
    * @param sunRenderPosition позиция Солнца в координатах сцены
+   * @param viewportHeightPx высота кадра в CSS-пикселях (не буфера) - шкала
+   *        общая со звёздами, чей размер задан в CSS (#292)
    * @param exposure текущая экспозиция - небо не должно разгораться вместе с ней
    */
   update(
