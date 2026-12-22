@@ -264,7 +264,12 @@ export class FlightControls {
    * произошло, полёту неоткуда - он не знает, где какое тело.
    */
   requestLook(): void {
-    if (!this.locked) void this.domElement.requestPointerLock();
+    if (this.locked) return;
+    // Chromium отказывает в новом захвате около секунды после снятого Esc
+    // и отвечает на отказ отклонённым промисом. Отказ - обычное дело при
+    // быстром повторном щелчке, ему место в молчании, а не в unhandled
+    // rejection на консоли (#281).
+    this.domElement.requestPointerLock()?.catch(() => undefined);
   }
 
   private attach(): void {
