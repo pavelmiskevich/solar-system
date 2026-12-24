@@ -6,6 +6,7 @@ import { equatorialBasis, satelliteOrbitBasis, tidalOrientation } from '../src/p
 import { MOONS, bodyById } from '../src/data/bodies';
 import { JD_J2000, SECONDS_PER_DAY, julianDayFromDate } from '../src/core/units';
 import { positionAt } from '../src/physics/kepler';
+import { equatorialToScene } from '../src/physics/frames';
 import { eclipticToScene } from '../src/scene/system';
 
 const moon = (id: string) => MOONS.find((m) => m.id === id)!;
@@ -338,6 +339,28 @@ describe('фаза спутников по наблюдениям', () => {
     const jd = moment('2015-01-24T06:40:00Z', 36);
     for (const id of ['io', 'europa', 'callisto']) {
       expect(shadowOffset(id, jd), id).toBeLessThan(1);
+    }
+  });
+
+  it('спутники Урана на эпоху таблицы стоят там, где их видит Horizons', () => {
+    // Horizons (ядро ura184_merged), положение относительно центра Урана
+    // в осях ICRF, км, JDTDB 2451545.0 - ровно эпоха таблицы JPL URA182.
+    const HORIZONS: Record<string, { icrf: [number, number, number]; rKm: number }> = {
+      titania: { icrf: [-63107.0, 128000.3, -411987.2], rKm: 436004.6 },
+      oberon: { icrf: [-560570.0, 144961.0, -72810.1], rKm: 583569.8 },
+    };
+    for (const [id, reference] of Object.entries(HORIZONS)) {
+      const seen = equatorialToScene(...reference.icrf);
+      const shown = place(id, JD_J2000).sub(place('uranus', JD_J2000));
+      const cos = seen.normalize().dot(shown.clone().normalize());
+      const deg = (Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI;
+      // Остаток 0.1-0.15° - от округления средних элементов до 0.1° по M;
+      // прежние элементы URA111 ставили Титанию и Оберона на 127° и 46°.
+      expect(deg, id).toBeLessThan(0.5);
+      // Расстояние - только доли процента: табличный e округлён до 0.002,
+      // и осциллирующее расстояние из ядра Horizons выходит за средний
+      // эллипс на сотни километров.
+      expect(shown.length() / reference.rKm, id).toBeCloseTo(1, 2);
     }
   });
 
