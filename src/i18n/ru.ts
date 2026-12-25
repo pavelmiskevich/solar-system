@@ -106,7 +106,9 @@ function prepositional(id: string): string {
 /** Год, года, лет: «1 лет/с» в интерфейсе выглядит как опечатка. */
 function yearWord(years: number): string {
   const value = Math.abs(years);
-  if (!Number.isInteger(value)) return 'лет';
+  // С дробными числительными русский требует единственного числа: «1.5 года/с»,
+  // как и в `units.years`. «лет» здесь был ошибкой.
+  if (!Number.isInteger(value)) return 'года';
 
   const last = value % 10;
   const lastTwo = value % 100;

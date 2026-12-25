@@ -233,6 +233,8 @@ const SHOTS = [
     what: 'Ближайшие события: список посчитан по эфемеридам, а не записан в коде',
     place: (sim) => sim.travelTo('earth'),
     awaitTravel: true,
+    // Список считается воркером, и кадр готов только с первыми строками.
+    awaitEvents: true,
     // Первое B закрывает список тел, открытый предыдущим кадром; E открывает
     // события. Список считается от даты сцены, а она у съёмки постоянная, -
     // значит, и кадр повторяется в точности.
@@ -280,18 +282,22 @@ try {
     await page.evaluate((date) => window.sim.setDate(date), shot.date ?? DATE);
     await page.evaluate(`(${shot.place.toString()})(window.sim)`);
     if (shot.awaitTravel) {
-      // Перелёт идёт секунды и во время него камера ещё в пути.
-      await page.evaluate(() => {
-        window.sim.clock.paused = false;
-      });
+      // Перелёт идёт секунды и во время него камера ещё в пути. Часы при этом
+      // не снимаем с паузы: перелёт считает путь по настенному времени и от
+      // paused не зависит, а снятая пауза гнала бы дату съёмки (сутки в секунду)
+      // - и events.png, считающий список от даты сцены, зависел бы от скорости
+      // машины.
       await page.waitForFunction(() => window.sim.travel.isActive === false, null, {
         timeout: 60_000,
       });
-      await page.evaluate(() => {
-        window.sim.clock.paused = true;
-      });
     }
     for (const key of shot.press ?? []) await page.keyboard.press(key);
+    if (shot.awaitEvents) {
+      // Список событий считает воркер: первая строка `[data-event]` появляется,
+      // только когда расчёт кончился. Фиксированная пауза ловила либо пустую
+      // панель, либо пустую же панель после лишней минуты ожидания.
+      await page.locator('[data-event]').first().waitFor({ timeout: 120_000 });
+    }
     // Разметка неба включается на свой кадр и тут же выключается: иначе
     // подписи звёзд остались бы на всех следующих снимках.
     if (shot.sky) await page.keyboard.press('KeyN');

@@ -17,7 +17,8 @@ import { DEG, julianDayFromDate } from '../src/core/units';
 import { describeEvent, type EventRow } from '../src/data/events';
 import { greetingAddressJd } from '../src/data/greetings';
 import { SCENARIOS, scenarioById } from '../src/data/scenarios';
-import { conjunctions, planetParades, transits } from '../src/physics/events';
+import { conjunctions, planetParades, satelliteShadows, transits } from '../src/physics/events';
+import { OBSERVER_ALTITUDE_KM } from '../src/physics/surfaceEclipse';
 import { SolarSystem } from '../src/scene/system';
 
 /**
@@ -36,6 +37,9 @@ import { SolarSystem } from '../src/scene/system';
  */
 const page = { addEventListener() {}, removeEventListener() {} };
 Object.assign(globalThis, { document: page, window: page });
+
+/** Момент наибольшей фазы тени Ио на Юпитере - дата готового вида. */
+const IO_MAXIMUM = '2026-08-13T13:35:57Z';
 
 interface Harness {
   views: ViewPresenter;
@@ -87,6 +91,9 @@ function harness(greeting0: ActiveGreeting | null = null, system?: SolarSystem):
       marks.push('sizes:reset');
       system?.setSizeExaggeration(1);
     },
+    // Позиции поддельных тел - те же векторы, что у тел сцены, поэтому
+    // пересчёт сцены переставляет и их: проверка видит настоящий переезд.
+    placeBodies: (jd) => system?.update(jd),
     // Так экскурсия ведёт себя в сцене: отменяясь, она снимает и свой перелёт.
     stopTour: () => {
       marks.push('tour');
@@ -420,6 +427,163 @@ describe('показ видов', () => {
     expect(h.orbit.isActive).toBe(false);
     expect(h.clock.paused).toBe(true);
     expect(h.marks).toEqual(['body:-', 'hint']);
+  });
+
+  describe('наблюдатель на планете', () => {
+    const jdOf = (date: string) => julianDayFromDate(new Date(date));
+
+    /**
+     * Сцена, где тела живут настоящими положениями, а показу отдаются
+     * поддельными мишенями - иначе пришлось бы заводить страницу. Положение у
+     * мишени - тот же вектор, что считает `system.update`, поэтому «Юпитер уехал
+     * по орбите» здесь делается одним вызовом, а не подделкой чисел.
+     */
+    function eclipseScene(): { h: Harness; host(id: string): TravelTarget; place(jd: number): void } {
+      const system = new SolarSystem();
+      const h = harness(null, system);
+      const targets = new Map<string, TravelTarget>();
+
+      return {
+        h,
+        host(id) {
+          const target = targets.get(id);
+          if (!target) throw new Error(`тела ${id} нет в поддельной сцене`);
+          return target;
+        },
+        place(jd: number) {
+          system.update(jd);
+          for (const id of ['jupiter', 'io']) {
+            const body = system.find(id);
+            if (!body) throw new Error(`в сцене нет тела ${id}`);
+            targets.set(id, h.addBody(id, body.worldPosition, body.visualRadius));
+          }
+        },
+      };
+    }
+
+    /** Высота наблюдателя над поверхностью Юпитера, км. */
+    function altitude(h: Harness, jupiter: TravelTarget): number {
+      return h.flight.worldPosition.distanceTo(jupiter.worldPosition) - jupiter.radius;
+    }
+
+    it('готовый вид с поверхности привязывает систему отсчёта к планете наблюдателя', () => {
+      const { h, place } = eclipseScene();
+      place(jdOf(IO_MAXIMUM));
+
+      h.views.showScenario('io-eclipse-from-jupiter');
+
+      expect(h.frame.targetId).toBe('jupiter');
+      // Орбитальный режим остаётся выключенным: он разворачивает взгляд на
+      // центр планеты, а наблюдатель стоит под Солнцем и смотрит вверх.
+      expect(h.orbit.isActive).toBe(false);
+    });
+
+    it('планета уходит по орбите - наблюдатель остаётся на своей высоте', () => {
+      const { h, host, place } = eclipseScene();
+      place(jdOf(IO_MAXIMUM));
+
+      h.views.showScenario('io-eclipse-from-jupiter');
+      const jupiter = host('jupiter');
+      const before = altitude(h, jupiter);
+      expect(Math.abs(before - OBSERVER_ALTITUDE_KM)).toBeLessThan(1);
+
+      // Сутки сцены: Юпитер проезжает больше пятидесяти тысяч километров.
+      // Без привязки камера осталась бы на месте, и планета ушла бы из-под
+      // наблюдателя - ровно тот дефект, который здесь и проверяется.
+      place(jdOf('2026-08-14T13:35:57Z'));
+      h.frame.apply(h.flight.worldPosition);
+
+      expect(Math.abs(altitude(h, jupiter) - before)).toBeLessThan(1);
+    });
+
+    it('вид зовёт на свою дату: тела переезжают на неё прежде, чем камера встанет на планету', () => {
+      const { h, host, place } = eclipseScene();
+      // Сцена живёт в декабре, готовый вид зовёт в август.
+      place(jdOf('2026-12-19T00:00:00Z'));
+
+      h.views.showScenario('io-eclipse-from-jupiter');
+      // Кадр так, как он устроен в сцене: тела пересчитываются на дату часов,
+      // после чего привязка догоняет камеру их переездом. Начни она от
+      // декабрьского Юпитера - и этот переезд, сто пятьдесят миллионов
+      // километров, утащил бы наблюдателя с планеты.
+      place(jdOf(IO_MAXIMUM));
+      h.frame.apply(h.flight.worldPosition);
+
+      expect(h.frame.targetId, 'привязка не выдержала переезда между датами').toBe('jupiter');
+      expect(Math.abs(altitude(h, host('jupiter')) - OBSERVER_ALTITUDE_KM)).toBeLessThan(1);
+    });
+
+    it('строка тени спутника ведёт наблюдателя на хозяина тени', () => {
+      const h = harness();
+      h.addBody('mars', new Vector3(2.28e8, 0, 0), 3390);
+      const event = satelliteShadows('phobos', jdOf('2026-08-01'), jdOf('2026-08-10')).find(
+        (row) => row.phase === 'annular',
+      );
+      if (!event) throw new Error('кольцеобразное прохождение Фобоса не найдено');
+
+      h.views.showEvent(describeEvent(event));
+
+      expect(h.frame.targetId).toBe('mars');
+      expect(h.orbit.isActive).toBe(false);
+    });
+
+    it('ссылка наблюдателя на планете привязывает камеру к той же планете', () => {
+      const { h, place } = eclipseScene();
+      place(jdOf(IO_MAXIMUM));
+
+      h.views.apply({
+        view: {
+          kind: 'free',
+          position: [7.78e8, 0, 0],
+          yaw: 12.5,
+          pitch: 86,
+          host: 'jupiter',
+        },
+      });
+
+      expect(h.frame.targetId).toBe('jupiter');
+    });
+
+    it('хозяина нет в сцене - вид остаётся свободным', () => {
+      const h = harness();
+      h.frame.lockTo(h.addBody('mars', new Vector3(2.28e8, 0, 0), 3390));
+
+      // Венера - тело настоящее, но в этой поддельной сцене её нет: держаться
+      // не за что, и вид должен остаться свободным, а не повиснуть на пустоте.
+      h.views.apply({
+        view: { kind: 'free', position: [1e8, 0, 0], yaw: 0, pitch: 0, host: 'venus' },
+      });
+
+      expect(h.frame.targetId).toBeNull();
+    });
+
+    it('свободный вид без хозяина отпускает прежнюю привязку', () => {
+      const h = harness();
+      h.frame.lockTo(h.addBody('earth', new Vector3(1.5e8, 0, 0), 6371));
+
+      h.views.apply({ view: { kind: 'free', position: [1.5e8, 0, 0], yaw: 0, pitch: 0 } });
+
+      expect(h.frame.targetId).toBeNull();
+    });
+
+    it('адрес наблюдателя сохраняет планету, на которой он стоит', () => {
+      const { h, place } = eclipseScene();
+      place(jdOf(IO_MAXIMUM));
+      h.views.showScenario('io-eclipse-from-jupiter');
+
+      const view = h.views.read().view;
+      // Привязка есть, орбитального режима нет - значит вид в адресе всё ещё
+      // свободный: записывать его телом значило бы вернуть взгляд к планете.
+      if (view?.kind !== 'free') throw new Error('вид с поверхности записан не свободным');
+      expect(view.host).toBe('jupiter');
+
+      const back = decodeSceneState(encodeSceneState({ jd: jdOf(IO_MAXIMUM), view }));
+      if (back.view?.kind !== 'free') throw new Error('ссылка потеряла вид наблюдателя');
+      expect(back.view.host).toBe('jupiter');
+      expect(back.view.position).toEqual(view.position);
+      expect(back.view.yaw).toBeCloseTo(view.yaw, 2);
+      expect(back.view.pitch).toBeCloseTo(view.pitch, 2);
+    });
   });
 
   it('пока открыто поздравление, дата в состоянии берётся из суток его раскладки', () => {
