@@ -288,7 +288,10 @@ describe('показ видов', () => {
     const h = harness();
     const earth = h.addBody('earth', new Vector3(1.5e8, 0, 0), 6371);
     h.flight.placeLookingAt(new Vector3(0, 0, -1e8), new Vector3(0, 0, 0));
-    const view = scenarioById('solar-eclipse')!.state.view;
+    const scenario = scenarioById('solar-eclipse');
+    if (!scenario) throw new Error('вид «Солнечное затмение» пропал из списка');
+    const view = scenario.state.view;
+    if (view.kind !== 'body') throw new Error('вид затмения обязан быть привязан к телу');
 
     h.views.showView('earth', { view: { ...view } });
     for (let frame = 0; h.travel.isActive && frame < 30; frame++) {

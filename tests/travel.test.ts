@@ -403,6 +403,39 @@ describe('перелёт к заданному виду', () => {
     expect(travel.isActive).toBe(false);
     expect(before).toBeCloseTo(ARRIVAL.distanceInRadii * EARTH_RADIUS, 0);
   });
+
+  // Перелёт на 179° (#258): стартовая точка почти ровно напротив заданного
+  // вида, и прибытие проверяется и по углам, и по расстоянию. Дистанция
+  // прихода живёт в радиусах цели (#251), поэтому километры остаются только в
+  // ожидаемой точке, а перелёт получает то же расстояние в радиусах живого
+  // радиуса Земли.
+  it('после перелёта на 179° камера приходит в заданный вид затмения (#258)', () => {
+    const earth = body('earth', new Vector3(150000000, 0, 0), 6378.137);
+    const distance = earth.radius * 3;
+    const start = directionFromAngles(65, -63, new Vector3())
+      .normalize()
+      .multiplyScalar(distance)
+      .add(earth.worldPosition);
+    const direction = directionFromAngles(-115, 64, new Vector3()).normalize();
+    const arrival = earth.worldPosition.clone().addScaledVector(direction, distance);
+
+    const travel = new TravelController();
+    const flight = flightAt(start);
+
+    travel.start(earth, flight.worldPosition, SUN, {
+      direction,
+      distanceInRadii: distance / earth.radius,
+    });
+    for (let frame = 0; travel.isActive && frame < 1000; frame += 1) {
+      travel.update(1 / 60, flight, SUN);
+    }
+
+    const d = flight.worldPosition.clone().sub(earth.worldPosition).normalize();
+    expect(travel.isActive).toBe(false);
+    expect(Math.atan2(d.x, d.z) / DEG).toBeCloseTo(-115, 6);
+    expect(Math.asin(d.y) / DEG).toBeCloseTo(64, 6);
+    expect(flight.worldPosition.distanceTo(arrival)).toBeLessThan(1);
+  });
 });
 
 /**
@@ -499,30 +532,5 @@ describe('смена размера цели в ходе перелёта к з�
 
     const offset = flight.worldPosition.clone().sub(earth.worldPosition).normalize();
     expect(offset.dot(DIRECTION)).toBeCloseTo(1, 9);
-  });
-
-  it('после перелёта на 179° камера приходит в заданный вид затмения (#258)', () => {
-    const earth = body('earth', new Vector3(150000000, 0, 0), 6378.137);
-    const distance = earth.radius * 3;
-    const start = directionFromAngles(65, -63, new Vector3())
-      .normalize()
-      .multiplyScalar(distance)
-      .add(earth.worldPosition);
-    const direction = directionFromAngles(-115, 64, new Vector3()).normalize();
-    const arrival = earth.worldPosition.clone().addScaledVector(direction, distance);
-
-    const travel = new TravelController();
-    const flight = flightAt(start);
-
-    travel.start(earth, flight.worldPosition, SUN, { direction, distance });
-    for (let frame = 0; travel.isActive && frame < 1000; frame += 1) {
-      travel.update(1 / 60, flight, SUN);
-    }
-
-    const d = flight.worldPosition.clone().sub(earth.worldPosition).normalize();
-    expect(travel.isActive).toBe(false);
-    expect(Math.atan2(d.x, d.z) / DEG).toBeCloseTo(-115, 6);
-    expect(Math.asin(d.y) / DEG).toBeCloseTo(64, 6);
-    expect(flight.worldPosition.distanceTo(arrival)).toBeLessThan(1);
   });
 });
