@@ -73,6 +73,97 @@ test.describe('рендеринг', () => {
     expect(back).toBeLessThan(night / 10);
   });
 
+  test('замер яркости при открытии «Пепельного света» идёт по свежему освещению кадра', async ({
+    page,
+  }) => {
+    test.setTimeout(300_000);
+
+    /*
+     * Первый замер гарантированно приходит на кадре 1, и к моменту, когда
+     * страница открыта, поймать его post factum нельзя, - пробник ставится до
+     * перехода. Внутри measure() сравниваются uSunPosition в материале Земли
+     * и текущее сценическое положение Солнца: если освещение поверхностей
+     * обновляется до замера, это одни и те же числа. Если после - замер идёт
+     * по Солнцу прошлого кадра, а на первом кадре это (0, 0, 0), то есть
+     * собственное положение камеры: «фара» яркостью в 10⁸, которая на ночной
+     * стороне освещает то, что нечем освещать, и роняет экспозицию в нижний
+     * предел. Заодно проба хранит первые числовые яркости и минимум экспозиции.
+     */
+    await page.addInitScript(() => {
+      const probe: any = {
+        measures: [] as Array<{ u: number[]; g: number[] }>,
+        values: [] as number[],
+        minExposure: Infinity,
+      };
+      (window as unknown as Record<string, unknown>).__probe285 = probe;
+      let wrapped = false;
+      const realRaf = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (callback: FrameRequestCallback) =>
+        realRaf((time) => {
+          const sim = window.sim;
+          if (sim && sim.luminance && !wrapped) {
+            wrapped = true;
+            const original = sim.luminance.measure.bind(sim.luminance);
+            sim.luminance.measure = (...args: any[]) => {
+              if (probe.measures.length < 3) {
+                const sun = sim.sun.group.position;
+                const u = sim.system.find('earth').mesh.material.uniforms.uSunPosition.value;
+                probe.measures.push({
+                  u: [u.x, u.y, u.z],
+                  g: [sun.x, sun.y, sun.z],
+                });
+              }
+              const value = original(...args);
+              if (typeof value === 'number' && probe.values.length < 12) probe.values.push(value);
+              return value;
+            };
+          }
+          if (sim) {
+            const exposure = sim.exposure.value as number;
+            if (exposure < probe.minExposure) probe.minExposure = exposure;
+          }
+          callback(time);
+        });
+    });
+
+    // Ровно ссылка из разбора бага: тёмная сторона Луны во весь кадр,
+    // пепельный свет порядка 10⁻⁵.
+    await openScene(page, { url: '/?d=2026-09-09T12:00:00Z&b=moon&r=3&az=48.1&el=-1' });
+    await page.waitForTimeout(4000);
+
+    const probe = await page.evaluate(
+      () => (window as unknown as Record<string, any>).__probe285,
+    );
+
+    expect(
+      probe.measures.length,
+      'measure() не перехвачен: window.sim не отдаёт замерщик яркости',
+    ).toBeGreaterThan(0);
+
+    // В момент замера материал обязан видеть текущее сценическое положение
+    // Солнца: правка копирует ровно этот вектор, так что расхождение - ноль
+    // километра. Без правки на первом кадре там (0, 0, 0) против ~1,5·10⁸ км.
+    for (const m of probe.measures) {
+      const drift = Math.hypot(m.u[0]! - m.g[0]!, m.u[1]! - m.g[1]!, m.u[2]! - m.g[2]!);
+      expect(
+        drift,
+        `замер яркости шёл по устаревшему uSunPosition: (${m.u.join(', ')}) против (${m.g.join(', ')})`,
+      ).toBeLessThan(1);
+    }
+
+    expect(probe.values.length, 'ни одного числового замера яркости не пришло').toBeGreaterThan(0);
+    // Пепельный свет - порядка 10⁻⁵, фара на (0, 0, 0) дала бы 10⁸: между
+    // нормой и багом тринадцать порядков, порог в 10³ не поймает норму.
+    expect(
+      Math.max(...probe.values),
+      'первые замеры схватили фару на устаревшем uSunPosition',
+    ).toBeLessThan(1e3);
+    expect(
+      probe.minExposure,
+      'экспозиция провалилась в нижний предел MIN_CORRECTION = 1/6',
+    ).toBeGreaterThan(0.5);
+  });
+
   test('у Сатурна и Урана есть кольца, у Земли нет', async ({ page }) => {
     await openScene(page);
 
@@ -127,7 +218,10 @@ test.describe('рендеринг', () => {
       );
     });
 
-    await page.waitForTimeout(3000);
+    // Экспозиция подтягивается полторы секунды, и без этой паузы яркость
+    // мерилась бы на полпути. Ждём стабильность по кадрам, а не настенную
+    // паузу: на подвешенном растере секундомер соврёт (#305).
+    await waitForStableExposure(page);
     await waitForFrames(page, 3);
 
     const shot = (await page.screenshot()).toString('base64');
