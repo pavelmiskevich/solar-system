@@ -1,5 +1,7 @@
 import { Vector3 } from 'three';
 
+import { MAX_DISTANCE_IN_RADII } from './radii';
+
 /**
  * Система отсчёта наблюдателя.
  *
@@ -23,15 +25,6 @@ export interface FrameTarget {
   /** Видимый радиус, км. */
   readonly radius: number;
 }
-
-/**
- * На каком удалении привязка отпускается сама.
- *
- * Держаться за планету, до которой тысяча её радиусов, бессмысленно: осмотр
- * давно закончился, а привязка при этом незаметно тащит камеру по орбите и
- * мешает лететь куда собирался.
- */
-const RELEASE_IN_RADII = 1000;
 
 export class ReferenceFrame {
   private target: FrameTarget | null = null;
@@ -66,7 +59,10 @@ export class ReferenceFrame {
     this.previous.copy(target.worldPosition);
     cameraPosition.add(this.delta);
 
-    if (cameraPosition.distanceTo(target.worldPosition) > target.radius * RELEASE_IN_RADII) {
+    // Держаться за планету, до которой тысяча её радиусов, бессмысленно: осмотр
+    // давно закончился, а привязка при этом незаметно тащит камеру по орбите и
+    // мешает лететь куда собирался. Тот же предел, что у орбитального режима.
+    if (cameraPosition.distanceTo(target.worldPosition) > target.radius * MAX_DISTANCE_IN_RADII) {
       this.target = null;
       return false;
     }

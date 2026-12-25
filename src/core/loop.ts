@@ -84,7 +84,12 @@ export class RenderLoop {
       this.frameTimeMs = smoothFrameTime(this.frameTimeMs, frameSeconds);
 
       this.clock.advance(frameSeconds);
-      this.onFrame(Math.min(raw, MAX_ANIMATION_DT), now / 1000, frameSeconds);
+      // Первый callback requestAnimationFrame часто приходит с меткой кадра
+      // vsync, которая опережает performance.now(), запомненный start(): raw
+      // выходит отрицательным. Засчитанное время кадра зажато нулём внутри
+      // measuredFrameSeconds, а шаг анимации без верхнего Math.max уходил в
+      // сглаживание камеры, экспозиции и подписей со знаком минус.
+      this.onFrame(Math.max(0, Math.min(raw, MAX_ANIMATION_DT)), now / 1000, frameSeconds);
     };
     this.handle = requestAnimationFrame(tick);
   }

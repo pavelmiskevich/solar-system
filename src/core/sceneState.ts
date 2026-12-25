@@ -1,5 +1,6 @@
 import { FIRST_YEAR, LAST_YEAR, TIME_SCALES } from './clock';
 import { dateFromJulianDay, julianDayFromDate } from './units';
+import { MAX_DISTANCE_IN_RADII, MIN_DISTANCE_IN_RADII } from '../camera/radii';
 import { bodyById } from '../data/bodies';
 import { GREETING_ID, greetingById } from '../data/greetings';
 import { isLanguage, type Language } from '../i18n/language';
@@ -74,9 +75,13 @@ export interface SceneState {
   greeting?: string;
 }
 
-/** Ближе этого к центру тела камера не ставится: внутри планеты смотреть нечего. */
-const MIN_RADII = 1.05;
-const MAX_RADII = 1e6;
+/**
+ * Те же пределы, что у камеры (см. camera/radii.ts): разобранный вид уезжает
+ * в камеру как есть, и ссылка с r=1500 теряла привязку на первом же кадре,
+ * а с r=1.05 ещё и выталкивалась камерой на 1.15 (#297).
+ */
+const MIN_RADII = MIN_DISTANCE_IN_RADII;
+const MAX_RADII = MAX_DISTANCE_IN_RADII;
 
 /** Дальше Солнечной системы состояние не восстанавливается, км. */
 const MAX_DISTANCE = 1e11;

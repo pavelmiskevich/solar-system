@@ -627,13 +627,21 @@ function loadEvents(): Promise<readonly EventRow[]> {
   if (!eventSearch) {
     const start = clock.jd;
     eventSearchStarted = performance.now();
-    eventSearch = upcomingEventsInBackground(start).then((rows) => {
-      eventWindowStart = start;
-      eventCache = rows;
-      eventCoveredJd = coveredUntil(rows);
-      eventSearch = null;
-      return rows;
-    });
+    eventSearch = upcomingEventsInBackground(start).then(
+      (rows) => {
+        eventWindowStart = start;
+        eventCache = rows;
+        eventCoveredJd = coveredUntil(rows);
+        eventSearch = null;
+        return rows;
+      },
+      (error: unknown) => {
+        // Мёртвый промис в кэше вешал бы список так же надолго, как поиск без
+        // ответа: забываем про него, следующее открытие попробует снова.
+        eventSearch = null;
+        throw error;
+      },
+    );
   }
   return eventSearch;
 }
