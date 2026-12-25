@@ -40,7 +40,9 @@ test.describe('перелёты', () => {
     await openScene(page);
     await pauseAt(page, '2026-08-14T12:00:00Z');
 
-    // Юпитер на стартовом кадре виден точкой - по ней и целимся.
+    // Юпитер на стартовом кадре виден точкой - по ней и целимся. Рядом с этой
+    // точкой стоит подпись Марса: пока она гаснет, она не должна быть целью -
+    // иначе щелчок достаётся ей, и полёт начинается к Марсу.
     const point = await screenPositionOf(page, 'jupiter');
     expect(point, 'Юпитер должен быть в кадре при старте').not.toBeNull();
 
@@ -48,6 +50,79 @@ test.describe('перелёты', () => {
     await waitForFrames(page, 2);
 
     expect(await page.evaluate(() => window.sim.travel.targetId)).toBe('jupiter');
+  });
+
+  test('угасающая подпись не перехватывает щелчок по телу', async ({ page }) => {
+    const errors = await openScene(page);
+    await pauseAt(page, '2026-08-14T12:00:00Z');
+
+    /*
+     * Подпись - кнопка перелёта, но уходит она не сразу: около секунды она
+     * гаснет, стоя на прежнем месте, тогда как тело её уже ушло. Всё это время
+     * почти невидимый прямоугольник лежал поверх сцены и принимал щелчок на
+     * себя - полёт начинался к телу, которого в этом месте уже не было. Так
+     * проверка выше теряла Юпитер на машине с редким кадром: за те десятки
+     * миллисекунд, что щелчок доходит до страницы, догорающая подпись успевает
+     * наехать на только что замеренную точку.
+     *
+     * Угасание разгоняется здесь вручную, теми же шагами, что делает кадр.
+     * Ждать его со стороны было бы нельзя: на быстром кадре подпись стоит
+     * в половине прозрачности десятки миллисекунд, на медленном перескакивает
+     * через неё сразу.
+     */
+    const fading = await page.evaluate(() => {
+      const sim = window.sim;
+      const canvas = sim.viewport.renderer.domElement;
+
+      /** Центр подписи и лежит ли она поверх сцены в этом центре. */
+      const centreOf = (label: Element) => {
+        const box = label.getBoundingClientRect();
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      };
+      const isTarget = (label: Element, x: number, y: number): boolean => {
+        const top = document.elementFromPoint(x, y);
+        return top !== null && (top === label || label.contains(top));
+      };
+
+      // Берётся самая яркая подпись, по которой и правда можно попасть: другие
+      // лежат под кнопками колонки или друг под другом, а полугасшая подпись
+      // за два шага угасания ушла бы дальше, чем нужно проверке.
+      let label: Element | null = null;
+      let brightest = 0.9;
+      for (const candidate of document.querySelectorAll('.label')) {
+        const centre = centreOf(candidate);
+        const opacity = Number(getComputedStyle(candidate).opacity);
+        if (opacity > brightest && isTarget(candidate, centre.x, centre.y)) {
+          label = candidate;
+          brightest = opacity;
+        }
+      }
+      if (label === null) return null;
+
+      const centre = centreOf(label);
+      const before = brightest;
+      sim.labels.setEnabled(false);
+      for (let step = 0; step < 2; step += 1) {
+        sim.labels.update(sim.viewport.camera, canvas.clientWidth, canvas.clientHeight, 0.05);
+      }
+
+      return {
+        text: (label.textContent ?? '').trim(),
+        before,
+        after: Number(getComputedStyle(label).opacity),
+        stillTarget: isTarget(label, centre.x, centre.y),
+      };
+    });
+
+    expect(fading, 'в кадре должна быть яркая подпись, по которой можно попасть').not.toBeNull();
+    // Шаг угасания при 0.05 с - 0.35 остатка, то есть за два шага остаётся 0.43
+    // прежней яркости: подпись ещё не исчезла, но обещать щелчок уже не вправе.
+    expect(fading!.before, 'подпись до угасания должна быть яркой').toBeGreaterThan(0.9);
+    expect(fading!.after, 'подпись должна быть в середине угасания').toBeLessThan(0.5);
+    expect(fading!.after, 'подпись ещё не должна исчезнуть').toBeGreaterThan(0.05);
+    expect(fading!.stillTarget, `угасающая подпись «${fading!.text}» осталась целью`).toBe(false);
+
+    expectNoErrors(errors);
   });
 
   test('клик по подписи тела работает так же, как клик по телу', async ({ page }) => {
@@ -155,7 +230,11 @@ test.describe('перелёты', () => {
       await page.mouse.move(box.x + box.width / 2 + (box.width / 3) * (i / 6), box.y + box.height / 2);
     }
     await page.mouse.up();
-    await page.waitForTimeout(1500);
+    // Инерция вращения и сглаживание взгляда укладываются в полтора секунды
+    // модельного времени. Ждать надо кадров, а не настенного времени: шаг
+    // кадра ограничен сверху, и на медленном раннере за ту же паузу затухание
+    // проходит не целиком - проверка ловила бы ещё движущуюся камеру (#305).
+    await waitForFrames(page, 90);
 
     const after = await page.evaluate(() => {
       const body = window.sim.system.find('saturn');

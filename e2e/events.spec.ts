@@ -8,6 +8,7 @@ import {
   openScene,
   waitForArrival,
   waitForFrames,
+  waitForStableExposure,
 } from './helpers';
 
 /**
@@ -362,8 +363,9 @@ test.describe('ближайшие события', () => {
     expect(shown).toContain(listed);
 
     // Экспозиция подтягивается полторы секунды, и без этой паузы яркость
-    // мерилась бы на полпути к своему значению.
-    await page.waitForTimeout(2500);
+    // мерилась бы на полпути к своему значению. Ждём стабильность по кадрам, а
+    // не настенную паузу: на подвешенном растере секундомер соврёт (#305).
+    await waitForStableExposure(page);
     const light = await frameLight(page);
 
     // Земля в кадре освещена, а в середине - тень: камера подведена со стороны
