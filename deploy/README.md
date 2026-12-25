@@ -1,6 +1,6 @@
 # Выкладка на сервер
 
-Выкладывается статика: `npm run build` даёт около 700 КБ в `dist/`, серверного
+Выкладывается статика: `npm run build` даёт около 1,1 МБ в `dist/`, серверного
 кода нет. Всё, что нужно на сервере, - веб-сервер и каталог.
 
 Выкладку делает GitHub Actions по тегу (`.github/workflows/release.yml`).
@@ -33,12 +33,18 @@ sudo chown -R deploy:deploy /var/www/solar-system
 ssh-keygen -t ed25519 -f ~/.ssh/solar-deploy -C 'github actions solar-system' -N ''
 ```
 
-Открытую часть - в `authorized_keys` пользователя `deploy`:
+Открытую часть - в `authorized_keys` пользователя `deploy`. Всё одним заходом
+на сервер: `adduser` каталог `.ssh` не создаёт, без него `tee` падает с «No such
+file or directory», а права на `.ssh` нужны серверные - `chmod`, запущенный на
+своей машине, на сервере ничего не меняет.
 
 ```bash
-cat ~/.ssh/solar-deploy.pub | ssh СЕРВЕР 'sudo -u deploy tee -a /home/deploy/.ssh/authorized_keys'
-sudo -u deploy chmod 700 /home/deploy/.ssh
-sudo -u deploy chmod 600 /home/deploy/.ssh/authorized_keys
+cat ~/.ssh/solar-deploy.pub | ssh СЕРВЕР '
+  sudo -u deploy mkdir -p /home/deploy/.ssh
+  sudo -u deploy chmod 700 /home/deploy/.ssh
+  sudo -u deploy tee -a /home/deploy/.ssh/authorized_keys > /dev/null
+  sudo -u deploy chmod 600 /home/deploy/.ssh/authorized_keys
+'
 ```
 
 Отпечаток сервера - он тоже пойдёт в секреты. Если порт нестандартный, его

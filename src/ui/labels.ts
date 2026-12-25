@@ -35,6 +35,16 @@ const BOX_PADDING = 8;
 /** Скорость проявления и угасания подписи, 1/с. Мгновенная смена мигает. */
 const FADE_RATE = 7;
 
+/**
+ * Прозрачность, ниже которой подпись перестаёт быть целью для щелчка.
+ *
+ * Уходя из кадра, подпись гаснет, стоя на прежнем месте: тело уже ушло, а узел
+ * остаётся до конца угасания. Узел убирается из разкладки только когда прозрачность
+ * округлится до нуля, и всё это время почти невидимая кнопка перехватывала бы
+ * щелчок - полёт уходил к телу, которого в этом месте уже нет.
+ */
+const CLICKABLE_ALPHA = 0.5;
+
 /** Расстояние в подписи меняется дважды в секунду: чаще - только дёргает глаз. */
 const DISTANCE_REFRESH_SECONDS = 0.5;
 
@@ -144,6 +154,8 @@ interface LabelEntry {
   readonly nameNode: HTMLElement;
   readonly distanceNode: HTMLElement;
   alpha: number;
+  /** Цель ли подпись для щелчка сейчас - меняется вместе с её прозрачностью. */
+  clickable: boolean;
   distanceAge: number;
   shownDistance: string;
   lastTransform: string;
@@ -174,6 +186,9 @@ export class LabelLayer {
       const element = document.createElement('div');
       element.className = 'label';
       element.style.opacity = '0';
+      // Ещё не проявившаяся подпись не должна быть и целью: разметка с нулевой
+      // прозрачностью иначе перехватывала бы щелчок по холсту.
+      element.style.pointerEvents = 'none';
       if (onSelect) {
         element.addEventListener('click', (event) => {
           event.stopPropagation();
@@ -203,6 +218,7 @@ export class LabelLayer {
         nameNode,
         distanceNode,
         alpha: 0,
+        clickable: false,
         distanceAge: DISTANCE_REFRESH_SECONDS,
         shownDistance: '',
         lastTransform: '',
@@ -413,6 +429,15 @@ export class LabelLayer {
       // Ноль убирает узел из отрисовки целиком: невидимый, но существующий
       // элемент продолжает участвовать в композиции слоёв браузера.
       entry.element.style.visibility = rounded <= 0 ? 'hidden' : 'visible';
+    }
+
+    // Целью для щелчка подпись остаётся, только пока её видно. Уходя, она гаснет
+    // на прежнем месте, и невидимая уже кнопка уводила бы полёт к телу, которого
+    // в этом месте больше нет.
+    const clickable = entry.alpha >= CLICKABLE_ALPHA;
+    if (entry.clickable !== clickable) {
+      entry.clickable = clickable;
+      entry.element.style.pointerEvents = clickable ? '' : 'none';
     }
   }
 }

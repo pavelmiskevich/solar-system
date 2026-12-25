@@ -191,6 +191,21 @@ describe('смена языка', () => {
     expect(formatOrbitalPeriod(60195)).toBe('164.8 years');
     expect(formatRotationPeriod(-243.02)).toBe('243 days, retrograde');
   });
+
+  it('дробные годы по-русски — родительный единственного, знак по-английски не сбивает число', () => {
+    // С дробными числительными русский берёт единственное число: «1.5 года/с»,
+    // а не «1.5 лет/с» — ползунок скорости между 1 и 3 годами/с показывал
+    // именно ошибочный вариант.
+    expect(describeTimeScale(365.25 * 1.2)).toBe('1.2 года/с');
+    expect(describeTimeScale(365.25 * 1.5)).toBe('1.5 года/с');
+    expect(describeTimeScale(365.25 * 2.5)).toBe('2.5 года/с');
+
+    setLanguage('en');
+    // Английское единственное число считается по величине: обратный ход
+    // часов давал «-1 days/s» и «-1 years/s».
+    expect(describeTimeScale(-1)).toBe('-1 day/s');
+    expect(describeTimeScale(-365.25)).toBe('-1 year/s');
+  });
 });
 
 describe('выбор языка', () => {

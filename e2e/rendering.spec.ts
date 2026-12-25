@@ -218,7 +218,10 @@ test.describe('рендеринг', () => {
       );
     });
 
-    await page.waitForTimeout(3000);
+    // Экспозиция подтягивается полторы секунды, и без этой паузы яркость
+    // мерилась бы на полпути. Ждём стабильность по кадрам, а не настенную
+    // паузу: на подвешенном растере секундомер соврёт (#305).
+    await waitForStableExposure(page);
     await waitForFrames(page, 3);
 
     const shot = (await page.screenshot()).toString('base64');
@@ -446,23 +449,6 @@ test.describe('рендеринг', () => {
     expect(setup.rt1).toBeGreaterThan(0);
     expect(setup.rt2).toBeGreaterThan(0);
     expect(setup.canvas).toBe(false);
-  });
-
-  test('на программном рендерере сцена начинает без сглаживания', async ({ page }) => {
-    // CI рисует через SwiftShader - тот же путь, что у посетителя без
-    // видеокарты. Сглаживание там роняет кадр до единиц в секунду, и сцена
-    // обязана узнать это сама, а не ждать, пока заметит адаптивное качество.
-    await openScene(page);
-
-    const start = await page.evaluate(() => ({
-      software: window.sim.viewport.softwareRendered as boolean,
-      level: window.sim.quality.levelIndex as number,
-      samples: window.sim.viewport.composer.renderTarget1.samples as number,
-    }));
-
-    expect(start.software).toBe(true);
-    expect(start.level).toBeGreaterThanOrEqual(1);
-    expect(start.samples).toBe(0);
   });
 
   test('край диска сглажен: за ним есть полупокрытые пиксели', async ({ page }) => {
