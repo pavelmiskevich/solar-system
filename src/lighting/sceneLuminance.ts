@@ -86,7 +86,8 @@ export class SceneLuminance {
 
   /**
    * @param exclude слои, которые не должны попадать в измерение
-   * @returns яркость кадра или null, если в этот раз не мерили
+   * @returns яркость кадра; 0 - кадр пуст (мерить нечего), null - в этот
+   *          раз не мерили
    */
   measure(
     dt: number,
@@ -124,8 +125,12 @@ export class SceneLuminance {
     }
 
     if (occupied < this.samples.length * MIN_COVERAGE) {
+      // Замер состоялся, но мерить нечего: тело заняло меньше двух процентов
+      // кадра. Это не пропуск замера (тот - null): экспозиция обязана
+      // различать эти случаи, иначе поправка, накопленная на прежнем крупном
+      // плане, залипает навсегда.
       this.value = 0;
-      return null;
+      return 0;
     }
 
     this.value = percentileInPlace(this.samples.subarray(0, occupied), PERCENTILE);
