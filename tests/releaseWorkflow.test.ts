@@ -66,25 +66,31 @@ describe('выкладка в release.yml', () => {
     );
   });
 
-  it('ручной выпуск допускается только из main', () => {
-    // workflow_dispatch выбирает ветку, и шаги идут с копией этого файла из
-    // выбранной ветки: недопроверенная ветка пересобрала бы и перезаписала
-    // релиз правилами, которых нет в main.
+  it('ручной выпуск допускается только с самого тега', () => {
+    // workflow_dispatch исполняет копию этого файла с выбранного рефа: запуск
+    // из ветки перезаписал бы релиз правилами проверенного тега. Но и веткой
+    // main ограничивать нельзя - окружение production открыто только тегам v*,
+    // и dispatch с main валился бы на выкладке (deploy/README.md).
     const verify = job(release, 'verify');
     expect(verify, 'verify не различает события запуска').toMatch(/workflow_dispatch/);
-    expect(verify, 'ручной запуск не ограничен main').toMatch(/refs\/heads\/main/);
+    expect(verify, 'ручной запуск не сверяется с самим тегом').toMatch(
+      /\[ "\$GITHUB_REF" != "refs\/tags\/\$TAG" \]/,
+    );
+    expect(verify, 'ручной запуск по-прежнему заперт веткой main').not.toMatch(/refs\/heads\/main/);
   });
 
   it('сборка печёт коммит проверенного тега, а не коммит события', () => {
     const build = job(release, 'release');
-    const bake = build.indexOf('git rev-parse HEAD');
-    expect(bake, 'перед сборкой нет GITHUB_SHA из HEAD').toBeGreaterThan(-1);
-    expect(bake, 'запекание стоит до checkout - HEAD неизвестен').toBeGreaterThan(
-      build.indexOf('actions/checkout'),
-    );
-    expect(bake, 'после запекания коммита сборка всё равно берёт коммит события').toBeLessThan(
-      build.indexOf('npm run build'),
-    );
+    // GITHUB_* задаёт сам GitHub, и переопределение через $GITHUB_ENV до
+    // процесса сборки не доходит: vite получил бы прежний хеш, а шаг выглядел
+    // зелёным. Коммит поэтому передаётся прямо команде сборки.
+    expect(
+      build,
+      'GITHUB_SHA перевыставляется через $GITHUB_ENV - сборка его не увидит',
+    ).not.toMatch(/GITHUB_SHA=.*>> ?"\$GITHUB_ENV"/);
+    const bake = build.search(/GITHUB_SHA="\$\(git rev-parse HEAD\)"[^\n]*npm run build/);
+    expect(bake, 'сборка не получает коммит HEAD в окружении своей команды').toBeGreaterThan(-1);
+    expect(build.indexOf('actions/checkout'), 'коммит берётся до checkout').toBeLessThan(bake);
   });
 
   it('пустой поиск имени бандла сообщает о себе, а не роняет шаг молча', () => {
