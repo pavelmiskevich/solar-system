@@ -47,12 +47,16 @@ class FakeNode {
     return false;
   }
 
-  /** Поддерживается та форма, которой пользуется a11y: `[атрибут]`. */
+  /** Поддерживает формы, которыми пользуется a11y: `[атрибут]` и `[атрибут="значение"]`. */
   closest(selector: string): FakeNode | null {
-    const name = /^\[([\w-]+)\]$/.exec(selector)?.[1];
-    if (!name) return null;
+    const found = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(selector);
+    const name = found?.[1];
+    if (!found || !name) return null;
+    const value = found[2];
     for (let current: FakeNode | null = this; current !== null; current = current.parent) {
-      if (current.attributes.has(name)) return current;
+      if (value === undefined ? current.attributes.has(name) : current.attributes.get(name) === value) {
+        return current;
+      }
     }
     return null;
   }
@@ -162,6 +166,25 @@ describe('возврат фокуса из карточки-диалога', () 
 
     // `Esc` закрывает справку. Возвращать фокус некуда, и оставлять его в
     // закрытой панели нельзя - он уходит в начало страницы.
+    help.dialog.closed();
+
+    expect(focused()).toBe('начало страницы');
+  });
+
+  it('соседняя карточка не становится точкой возврата, даже когда она не inert', () => {
+    // Отдельно от проверки `closed()` про `inert`: `opened()` обязан не считать
+    // триггером чужой диалог. Если эта защита пропадёт, возврат найдётся в
+    // закрытой карточке соседки - и она примет фокус обратно, не будь инертной.
+    const support = makeDialog('Поддержка');
+    const help = makeDialog('Справка');
+
+    const button = new FakeNode('button', 'кнопка «Поддержать»');
+    document.activeElement = button;
+    support.dialog.opened();
+
+    // Переключение на справку: её триггером карточка соседки не является.
+    help.dialog.opened();
+    // Соседку на этот раз не помечали инертной - `closed()` не прикрывается `inert`.
     help.dialog.closed();
 
     expect(focused()).toBe('начало страницы');

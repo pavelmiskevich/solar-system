@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-import { expectNoErrors, openScene, waitForFrames } from './helpers';
+import { expectNoErrors, openScene, pauseAt, waitForFrames } from './helpers';
 
 /**
  * Согласованность состояния интерфейса (#296).
@@ -245,6 +245,41 @@ test.describe('виджеты, показывающие общее состоя�
     const clock = await page.evaluate(() => window.sim.clock.date.toISOString().slice(0, 16));
     expect(shown.slice(0, 16), `поле показывает ${shown}, сцена - ${clock}`).toBe(clock);
     expect(Number(shown.slice(0, 4)), 'поле осталось с набранным годом').toBeGreaterThanOrEqual(1600);
+
+    expectNoErrors(errors);
+  });
+
+  test('на ровной минуте поле даты не перезаписывается каждый кадр', async ({ page }) => {
+    // Браузер хранит `datetime-local` без нулевых секунд: на ровной минуте
+    // значение поля короче строки, которую показывает сцена. Сравнение обязано
+    // учитывать это, иначе на каждой ровной минуте панель сочтёт поле чужим и
+    // будет писать его заново 60 раз в секунду, трогая поле без надобности (#296).
+    const errors = await openScene(page, { keepHelp: true });
+    await pauseAt(page, '2026-08-14T12:00:00Z');
+
+    // Счётчик записей в `value` самого поля: запись равного значения глазами
+    // не видна, а контракт панели именно в том, что записей нет.
+    await page.evaluate(() => {
+      const field = document.querySelector('.date-input') as HTMLInputElement;
+      const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!;
+      let writes = 0;
+      Object.defineProperty(field, 'value', {
+        get() {
+          return desc.get!.call(this);
+        },
+        set(value) {
+          writes += 1;
+          desc.set!.call(this, value);
+        },
+      });
+      (window as unknown as { __dateWrites: () => number }).__dateWrites = () => writes;
+    });
+
+    await waitForFrames(page, 30);
+    expect(
+      await page.evaluate(() => (window as unknown as { __dateWrites: () => number }).__dateWrites()),
+      'поле даты перезаписывалось, хотя в нём стоит то же время',
+    ).toBe(0);
 
     expectNoErrors(errors);
   });
