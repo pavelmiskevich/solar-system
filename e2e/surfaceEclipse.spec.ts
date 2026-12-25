@@ -301,6 +301,32 @@ test.describe('затмение с поверхности планеты', () =>
     expectNoErrors(errors);
   });
 
+  test('при штатном поле зрения на силуэте Ио нет светящейся точки', async ({ page }) => {
+    const errors = await openScene(page);
+
+    // Прохождение под штатным fov 55°: диск Ио около трёх пикселей, сфера
+    // почти не видна и работает точка-билборд. Прежде фотометрический пол
+    // фазы зажигал её над ночной стороной на полную яркость - поверх тёмного
+    // силуэта посреди Солнца. Тот же кадр, что и в тесте выше, но без зума:
+    // там, где живёт баг.
+    const axis = await axisPoint(page, IO_MAXIMUM, 'io', 'jupiter');
+    expect(axis, 'ось тени Ио должна упираться в Юпитер').not.toBeNull();
+
+    await lookAtSunFrom(page, axis!, 55);
+    const centre = await spotLight(page, 2);
+
+    await lookAtSunFrom(page, await asideOf(page, axis!, IO_ASIDE_KM), 55);
+    const control = await spotLight(page, 2);
+
+    expect(control.mean, 'вне оси тени Солнце с Юпитера видно').toBeGreaterThan(40);
+    // Замерено: после правки на оси mean = 0, brightShare = 0 (в круге только
+    // чёрное тело); на базе, без гашения, тот же круг - 236,8 и share = 1:
+    // точка светит белее солнечного диска в контроле. Порог отделён в разы.
+    expect(centre.mean, 'на силуэте Ио горит светящаяся точка').toBeLessThan(20);
+    expect(centre.brightShare, 'на силуэте Ио остались светлые пиксели').toBeLessThan(0.05);
+    expectNoErrors(errors);
+  });
+
   test('когда ось тени проходит мимо планеты, встать некуда', async ({ page }) => {
     await openScene(page);
 
