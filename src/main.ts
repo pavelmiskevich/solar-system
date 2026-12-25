@@ -922,13 +922,19 @@ const loop = new RenderLoop((dt, elapsed, frameSeconds) => {
   // линии орбит компенсируют её, чтобы небо не разгоралось при удалении.
   // Небо и точки в измерение не входят: их яркость экспозиции не подчиняется.
   //
+  // Высота кадра для билбордов - в CSS-пикселях, как у звёзд: их размер на
+  // экране не зависит ни от плотности пикселей, ни от ступени качества. С
+  // высотой буфера корона и далёкие планеты мелели вдвое на Retina и росли
+  // на треть при срезе качества (#292). Пиксель - минимум на случай свёрнутого
+  // окна, где clientHeight обнулился бы вместе с радианом на пиксель.
+  const billboardHeightPx = Math.max(1, viewport.renderer.domElement.clientHeight);
   // Освещение поверхностей обновляется до замера, а не после: measure()
   // перерисовывает сцену, и к этому моменту uSunPosition, uEclipseCasters и
   // солнце на небе обязаны описывать текущий кадр. Иначе на первом же кадре
   // после загрузки или телепорта планеты освещаются устаревшим положением
   // Солнца - а на ночной стороне это фара яркостью в 10⁸, из-за которой
   // экспозиция проваливается в нижний предел прямо на старте.
-  sun.update(elapsed, viewport.camera, viewport.renderer.domElement.height);
+  sun.update(elapsed, viewport.camera, billboardHeightPx);
   system.updateLighting(sun.group.position, sun.visualRadius, elapsed, viewport.camera);
   const frameLuminance = luminance.measure(dt, viewport.renderer, viewport.scene, viewport.camera, [
     milkyWay.mesh,
@@ -945,7 +951,7 @@ const loop = new RenderLoop((dt, elapsed, frameSeconds) => {
 
   system.updatePoints(
     viewport.camera,
-    viewport.renderer.domElement.height,
+    billboardHeightPx,
     sun.group.position,
     viewport.exposure,
   );
