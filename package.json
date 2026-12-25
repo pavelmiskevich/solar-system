@@ -14,18 +14,17 @@
     "e2e:durations": "node scripts/e2e-durations.mjs",
     "stars": "node scripts/fetch-stars.mjs",
     "asteroids": "node scripts/fetch-asteroids.mjs",
-    "shots": "node scripts/shots.mjs",
-    "roadmap:issues": "node scripts/roadmap-to-issues.mjs"
+    "shots": "node scripts/shots.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.2",
-    "@types/node": "^26.6.11",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
     "@types/three": "^0.187.0",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
   }
 }

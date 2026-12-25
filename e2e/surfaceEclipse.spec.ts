@@ -1,6 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 
-import { expectNoErrors, frameLight, openScene, waitForFrames } from './helpers';
+import {
+  expectNoErrors,
+  frameLight,
+  openScene,
+  waitForFrames,
+  waitForStableExposure,
+} from './helpers';
 
 /**
  * Затмение глазами наблюдателя на планете.
@@ -15,6 +21,41 @@ import { expectNoErrors, frameLight, openScene, waitForFrames } from './helpers'
  * от оси тени, где спутник уже не накрывает Солнце. Тёмный центр сам по себе
  * ничего не значит - небосвод и без затмения черен; значение имеет разность.
  */
+
+/**
+ * Зафиксировать пост-обработку кадра, которым меряют свет.
+ *
+ * Ступень качества сцена выбирает сама, по скорости кадра: на видеокарте
+ * остаются bloom и сглаживание, на программном растеризаторе они уходят. И
+ * если сглаживание правит только край диска, то bloom - экранное свечение
+ * Солнца - размазывает его свет на несколько солнечных радиусов и заполняет
+ * им тень рядом. Кольцеобразное затмение от этого не исчезает и не появляется,
+ * но замер перестаёт его видеть: на живой видеокарте с bloom центр кадра
+ * 247,9, с выключенным bloom - 0,0 при ровно том же кадре.
+ *
+ * Поэтому меряем кадр, который не зависит от того, какая машина его рисовала.
+ * Сглаживание оставляем включённым явно: иначе оно осталось бы таким, на
+ * какой ступени застал вызов, то есть снова зависимым от машины.
+ */
+async function holdMeasuredFrame(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const sim = window.sim;
+    sim.quality.update = () => false;
+    sim.viewport.setMsaaEnabled(true);
+    sim.viewport.setBloomEnabled(false);
+    sim.viewport.setResolutionScale(1);
+  });
+  // Сглаживание меняет буфер, поэтому материалы пересобираются: кадр-другой
+  // сцена рисует прошлой программой.
+  await waitForFrames(page, 4);
+
+  // Если адаптация всё-таки вернёт свечение, замер мерил бы не то, о чём
+  // говорит тест, - проверка на месте, а не через полчаса падения.
+  expect(
+    await page.evaluate(() => window.sim.viewport.bloom.enabled),
+    'свечение Солнца не снято',
+  ).toBe(false);
+}
 
 /** Момент наибольшей фазы: тень Ио на Юпитере, Солнце почти в зените. */
 const IO_MAXIMUM = '2026-08-13T13:35:57Z';
@@ -75,7 +116,9 @@ async function lookAtSunFrom(page: Page, point: Vec, fovDeg = 6): Promise<void> 
   );
 
   // Экспозиция подтягивается полторы секунды; без паузы мерили бы полпути.
-  await page.waitForTimeout(2500);
+  // Ждём стабильность по кадрам, а не настенную паузу: на подвешенном растере
+  // секундомер соврёт (#305).
+  await waitForStableExposure(page);
   await waitForFrames(page, 3);
 }
 
@@ -161,7 +204,9 @@ test.describe('затмение с поверхности планеты', () =>
     await page.getByRole('button', { name: /Виды/ }).click();
     await page.locator('[data-scenario="io-eclipse-from-jupiter"]').click();
     expect(await page.evaluate(() => window.sim.system.getSizeExaggeration())).toBe(1);
-    await page.waitForTimeout(1500);
+    // Вид переставляет наблюдателя и осветляет кадр: ждём устоявшуюся
+    // экспозицию по кадрам, а не настенную паузу (#305).
+    await waitForStableExposure(page);
     await waitForFrames(page, 3);
 
     // Камеру ставит на саму планету: до центра Юпитера чуть больше его
@@ -199,11 +244,15 @@ test.describe('затмение с поверхности планеты', () =>
     await page.evaluate(() => {
       window.sim.viewport.baseFov = 6;
     });
-    await page.waitForTimeout(2500);
+    // Кадр меряется при устоявшейся экспозиции: ждём её по кадрам, а не
+    // настенную паузу (#305).
+    await waitForStableExposure(page);
     await waitForFrames(page, 3);
     // Диск 24 px: при fov 6° на вьюпорте 600 px радиус Ио ~30 px, поэтому
     // затмённый кадр - сплошное тело; в контрольном в диск входят Солнце
     // (радиус ~5 px) и корона (~17 px) - примерно половина площади света.
+    // Свечение здесь не мешает: в затмённом кадре яркого не остаётся вовсе,
+    // поэтому он выходит одинаковым и на видеокарте, и на растеризаторе.
     const eclipsed = await spotLight(page, 24);
 
     await lookAtSunFrom(page, await asideOf(page, axis!, IO_ASIDE_KM));
@@ -221,6 +270,10 @@ test.describe('затмение с поверхности планеты', () =>
 
   test('с Марса Фобос оставляет тёмный диск внутри кольца света', async ({ page }) => {
     const errors = await openScene(page);
+
+    // Солнце в кадре ярче, чем может показать кадр, и его свечение заполняет
+    // собой тень, поэтому кадр фиксируется до первого замера.
+    await holdMeasuredFrame(page);
 
     const axis = await axisPoint(page, PHOBOS_MAXIMUM, 'phobos', 'mars');
     expect(axis, 'ось тени Фобоса должна упираться в Марс').not.toBeNull();
@@ -245,6 +298,32 @@ test.describe('затмение с поверхности планеты', () =>
     // И при этом вокруг диска светло: затмение кольцеобразное, не полное.
     expect(ring.red, 'кольцо света вокруг Фобоса').toBeGreaterThan(40);
 
+    expectNoErrors(errors);
+  });
+
+  test('при штатном поле зрения на силуэте Ио нет светящейся точки', async ({ page }) => {
+    const errors = await openScene(page);
+
+    // Прохождение под штатным fov 55°: диск Ио около трёх пикселей, сфера
+    // почти не видна и работает точка-билборд. Прежде фотометрический пол
+    // фазы зажигал её над ночной стороной на полную яркость - поверх тёмного
+    // силуэта посреди Солнца. Тот же кадр, что и в тесте выше, но без зума:
+    // там, где живёт баг.
+    const axis = await axisPoint(page, IO_MAXIMUM, 'io', 'jupiter');
+    expect(axis, 'ось тени Ио должна упираться в Юпитер').not.toBeNull();
+
+    await lookAtSunFrom(page, axis!, 55);
+    const centre = await spotLight(page, 2);
+
+    await lookAtSunFrom(page, await asideOf(page, axis!, IO_ASIDE_KM), 55);
+    const control = await spotLight(page, 2);
+
+    expect(control.mean, 'вне оси тени Солнце с Юпитера видно').toBeGreaterThan(40);
+    // Замерено: после правки на оси mean = 0, brightShare = 0 (в круге только
+    // чёрное тело); на базе, без гашения, тот же круг - 236,8 и share = 1:
+    // точка светит белее солнечного диска в контроле. Порог отделён в разы.
+    expect(centre.mean, 'на силуэте Ио горит светящаяся точка').toBeLessThan(20);
+    expect(centre.brightShare, 'на силуэте Ио остались светлые пиксели').toBeLessThan(0.05);
     expectNoErrors(errors);
   });
 

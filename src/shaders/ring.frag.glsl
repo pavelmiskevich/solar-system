@@ -91,6 +91,11 @@ void main() {
   // пропускание считается, и подмена не нужна.
   float grazing = clamp(density / max(abs(viewDirection.y), 0.08), 0.0, 1.0);
 
-  vec3 color = uColor * density * irradiance * sunElevation * scatter * shadow;
+  // NormalBlending домножает rgb на alpha, а alpha=grazing уже несёт
+  // оптическую толщину полосы. Умножить цвет на density второй раз - значит
+  // уронить вклад полосы до density²: субпиксельные кольца Урана тускнеют
+  // в десятки раз, а C и деление Кассини проваливаются относительно B (#289).
+  // Яркость - поверхностная, непрозрачность в альфе.
+  vec3 color = uColor * irradiance * sunElevation * scatter * shadow;
   gl_FragColor = vec4(color, grazing);
 }

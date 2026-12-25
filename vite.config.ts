@@ -4,7 +4,10 @@ import { loadEnv } from 'vite';
 // defineConfig из vitest/config - тот же, что у vite, но знает про поле test.
 import { defineConfig } from 'vitest/config';
 
-import { version } from './package.json';
+// Импорт по умолчанию с атрибутом: именованный экспорт из JSON запрещён в
+// нативном загрузчике конфигурации (configLoader: 'native'), а без атрибута
+// Vite печатает предупреждение на каждый запуск.
+import pkg from './package.json' with { type: 'json' };
 
 /**
  * Политика содержимого боевого сайта - из образца настройки Caddy, а не своей
@@ -36,7 +39,7 @@ export default defineConfig(({ command, mode }) => ({
    * там не закоммичен и меняется на лету.
    */
   define: {
-    __APP_VERSION__: JSON.stringify(version),
+    __APP_VERSION__: JSON.stringify(pkg.version),
     __APP_COMMIT__: JSON.stringify(
       command === 'build' ? (loadEnv(mode, '.', 'GITHUB_SHA').GITHUB_SHA ?? '').slice(0, 7) : 'dev',
     ),

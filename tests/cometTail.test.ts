@@ -45,6 +45,48 @@ function velocityDirection(jd: number): EclipticVector {
   return unit(minus(ahead, behind));
 }
 
+/*
+ * Те же константы, которыми dustTailPoints считает снос пылинки (см.
+ * src/physics/cometTail.ts). Тест держит их рядом с формулой Хилла: если
+ * модель изменит β, проверка должна это заметить, а не молча подстроиться.
+ */
+const GM_SUN_AU3_PER_DAY2 = 2.959122082855911e-4;
+const DUST_BETA = 0.6;
+
+/**
+ * Те же базис и угловая скорость, что строит dustTailPoints: наружу - вдоль
+ * радиуса, вперёд - поперёк в плоскости орбиты. Разложение смещения по ним
+ * точное: базис ортогонален по построению.
+ */
+function tailBasis(jd: number) {
+  const nucleus = positionAt(orbit(), jd);
+  const distance = length(nucleus);
+  const step = 0.01;
+  const ahead = positionAt(orbit(), jd + step);
+  const behind = positionAt(orbit(), jd - step);
+  const velocity = {
+    x: (ahead.x - behind.x) / (2 * step),
+    y: (ahead.y - behind.y) / (2 * step),
+    z: (ahead.z - behind.z) / (2 * step),
+  };
+  const momentum = {
+    x: nucleus.y * velocity.z - nucleus.z * velocity.y,
+    y: nucleus.z * velocity.x - nucleus.x * velocity.z,
+    z: nucleus.x * velocity.y - nucleus.y * velocity.x,
+  };
+  return {
+    nucleus,
+    outward: unit(nucleus),
+    forward: unit({
+      x: momentum.y * nucleus.z - momentum.z * nucleus.y,
+      y: momentum.z * nucleus.x - momentum.x * nucleus.z,
+      z: momentum.x * nucleus.y - momentum.y * nucleus.x,
+    }),
+    omega: length(momentum) / (distance * distance),
+    distance,
+  };
+}
+
 describe('активность кометы', () => {
   it('за порогом активности нет вовсе', () => {
     expect(activityAt(TAIL_CUTOFF_AU, perihelion())).toBe(0);
@@ -171,7 +213,10 @@ describe('пылевой хвост', () => {
     const nucleusFar = positionAt(orbit(), far);
     const tailFar = dustTailPoints(orbit(), far, 24);
 
-    expect(length(minus(tailFar[tailFar.length - 1]!, nucleusFar))).toBeGreaterThan(0.05);
+    // Порог в 0,02 а.е. (три миллиона километров) отсекает именно схлопывание.
+    // Прежний 0,05 был откалиброван по вдвое раздутому хвосту: честное
+    // решение Хилла даёт здесь 0,037 а.е., и это всё ещё заметная лента.
+    expect(length(minus(tailFar[tailFar.length - 1]!, nucleusFar))).toBeGreaterThan(0.02);
 
     const bend = (jd: number) => {
       const nucleus = positionAt(orbit(), jd);
@@ -191,5 +236,49 @@ describe('пылевой хвост', () => {
 
     // Первая точка - само ядро: лента не должна начинаться в пустоте.
     expect(length(minus(points[0]!, nucleus))).toBeLessThan(1e-9);
+  });
+
+  it('юная пылинка смещается наружу на ½·a·τ², а не на a·τ²', () => {
+    // Уравнения Хилла при нулевой относительной скорости дают
+    // x(τ) = (a/ω²)(1 − cos ωτ), и при малых τ это ровно равноускоренное
+    // ½·a·τ². Лишний множитель 2 удваивал хвост ещё до первого витка.
+    const basis = tailBasis(PERIHELION_1986);
+    const push = (DUST_BETA * GM_SUN_AU3_PER_DAY2) / (basis.distance * basis.distance);
+
+    // 31 точка - это возраст от 0 до 30 суток шагом в сутки: points[1] стоит
+    // ровно на τ = 1 сут, где ωτ ≈ 0,055 - вшестеро меньше единичного фазового угла.
+    const points = dustTailPoints(orbit(), PERIHELION_1986, 31);
+    const offset = minus(points[1]!, basis.nucleus);
+    const radial = dot(offset, basis.outward);
+
+    const freeFall = 0.5 * push * 1 * 1; // ≈ 0,00026854 а.е.; у Хилла 0,00026847
+    expect(radial).toBeGreaterThan(0);
+    // Три знака: точное решение Хилла чуть круче параболы, лишняя двойка - это 2,000.
+    expect(radial / freeFall).toBeCloseTo(1, 3);
+  });
+
+  it('отставание юной пыли относится к радиальному смещению как −⅔·ω·τ', () => {
+    // Из решения Хилла y = −(2a/ω)(τ − sin ωτ/ω) при малых τ следует
+    // y/x → −⅔·ω·τ. С лишней двойкой только в радиальном члене отношение
+    // вдвое меньше по модулю: −⅓·ω·τ - и хвост на снимках расходился бы
+    // с ионным не так, как расходится настоящий.
+    const basis = tailBasis(PERIHELION_1986);
+    const points = dustTailPoints(orbit(), PERIHELION_1986, 31);
+
+    for (const age of [1, 2, 4]) {
+      const offset = minus(points[age]!, basis.nucleus);
+      const radial = dot(offset, basis.outward);
+      const lag = dot(offset, basis.forward);
+
+      // Точная форма отношения из того же решения Хилла: −2(ωτ − sin ωτ)/(1 − cos ωτ).
+      const phase = basis.omega * age;
+      const exact = (-2 * (phase - Math.sin(phase))) / (1 - Math.cos(phase));
+      expect(lag / radial).toBeCloseTo(exact, 6);
+
+      // И сходимость к малому пределу −⅔·ω·τ: при τ = 1 сут отличие 0,3 %.
+      if (age === 1) {
+        expect(lag / radial).toBeCloseTo((-2 / 3) * basis.omega * age, 4);
+      }
+    }
   });
 });

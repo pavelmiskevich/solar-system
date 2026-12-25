@@ -1,6 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 
-import { expectNoErrors, frameLight, openScene, waitForFrames } from './helpers';
+import {
+  expectNoErrors,
+  frameLight,
+  openScene,
+  waitForFrames,
+  waitForStableExposure,
+} from './helpers';
 
 /**
  * Атмосфера Земли.
@@ -72,7 +78,9 @@ async function lookAlongHorizon(page: Page, along: number, ahead: number): Promi
   );
 
   // Экспозиция подтягивается полторы секунды, и меряем мы именно её результат.
-  await page.waitForTimeout(2500);
+  // Ждём стабильность по кадрам, а не настенную паузу: на подвешенном растере
+  // секундомер соврёт, что экспозиция уже устоялась (#305).
+  await waitForStableExposure(page);
   await waitForFrames(page, 3);
 }
 
