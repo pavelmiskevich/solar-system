@@ -18,6 +18,9 @@ npm test            # юнит-тесты, vitest
 npm run e2e         # сквозные, Playwright + Chromium
 ```
 
+Перед запуском сквозных тестов см. [режимы Playwright](docs/playwright.md).
+Там описаны выбор графики в Windows и проверка с отрисовкой как в CI.
+
 Те же три проверки гоняет CI на каждый pull request, и без них ветка не
 сливается.
 
