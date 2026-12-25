@@ -14,8 +14,7 @@
     "e2e:durations": "node scripts/e2e-durations.mjs",
     "stars": "node scripts/fetch-stars.mjs",
     "asteroids": "node scripts/fetch-asteroids.mjs",
-    "shots": "node scripts/shots.mjs",
-    "roadmap:issues": "node scripts/roadmap-to-issues.mjs"
+    "shots": "node scripts/shots.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"
