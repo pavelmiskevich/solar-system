@@ -143,6 +143,135 @@ test.describe('интерфейс', () => {
     await expect(help).toHaveClass(/closed/);
   });
 
+  /*
+   * Три раскрываемых окна колонки - список тел, виды и события - стоят друг
+   * под другом и раскрываются вниз. Раскрытые разом они отодвигают нижние
+   * кнопки за край экрана, а на низком экране ещё и сжимают карточку тела до
+   * одной строки. Открытие одного закрывает остальные.
+   */
+  test('раскрытые окна колонки закрывают друг друга', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 600 });
+    const errors = await openScene(page);
+
+    const bodies = page.locator('#bodies');
+    const views = page.locator('.views[data-panel="views"]');
+    const events = page.locator('.views[data-panel="events"]');
+
+    await page.keyboard.press('KeyB');
+    await expect(bodies).not.toHaveClass(/closed/);
+
+    // Виды закрывают список тел.
+    await page.keyboard.press('KeyV');
+    await expect(views).not.toHaveClass(/closed/);
+    await expect(bodies).toHaveClass(/closed/);
+
+    // Список тел закрывает виды.
+    await page.keyboard.press('KeyB');
+    await expect(bodies).not.toHaveClass(/closed/);
+    await expect(views).toHaveClass(/closed/);
+
+    // События закрывают список тел.
+    await page.keyboard.press('KeyE');
+    const eventRow = events.locator('[data-event]').first();
+    await expect(eventRow).toBeVisible({ timeout: EVENT_ROWS_TIMEOUT_MS });
+    await expect(bodies).toHaveClass(/closed/);
+
+    // И наоборот: тело закрывают события.
+    await page.keyboard.press('KeyB');
+    await expect(bodies).not.toHaveClass(/closed/);
+    await expect(events).toHaveClass(/closed/);
+
+    expectNoErrors(errors);
+  });
+
+  /**
+   * Чем закрыт крестик ✕ открытой справки: описание точки, которую накрыли,
+   * или `null`, если весь крестик наверху.
+   *
+   * Проверяются пять точек - углы и центр. Клик по центру проходит и когда
+   * половину видимой кнопки накрывает чужой элемент, а это читается как
+   * поломка: крестик виден, но нажимается не везде.
+   */
+  const closeCover = (page: import('@playwright/test').Page) =>
+    page.evaluate(() => {
+      const target = document.querySelector('#help .overlay-close');
+      if (!target) return 'крестика нет';
+      const box = target.getBoundingClientRect();
+      const corners: [number, number][] = [
+        [0, 0],
+        [1, 0],
+        [0, 1],
+        [1, 1],
+        [0.5, 0.5],
+      ];
+      for (const [fx, fy] of corners) {
+        // По два пикселя от краёв: на самой границе рамки попадание ушло бы
+        // на родителя, и проверка дёргалась бы без дела.
+        const x = box.left + 2 + fx * (box.width - 5);
+        const y = box.top + 2 + fy * (box.height - 5);
+        const top = document.elementFromPoint(x, y);
+        if (top !== target && !target.contains(top)) {
+          const cover = top as HTMLElement | null;
+          return `точка ${x.toFixed(0)}x${y.toFixed(0)}: ${cover?.tagName.toLowerCase() ?? 'ничего'}` +
+            `.${cover?.className ?? ''} «${(cover?.textContent ?? '').trim().slice(0, 16)}»`;
+        }
+      }
+      return null;
+    });
+
+  /*
+   * Крестик ✕ модальной карточки лежит под колонкой кнопок: колонка выше
+   * затемнения и остаётся нажиматься, пока карточка открыта. Чтобы крестик не
+   * пропал под кнопками, карточка уходит из-под колонки: на обычном экране -
+   * в полосу слева от неё, на низком - под строки кнопок.
+   */
+  for (const { width, height } of [
+    { width: 800, height: 600 },
+    { width: 844, height: 390 },
+  ]) {
+    test(`на экране ${width}x${height} крестик справки не перекрыт панелью кнопок`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      const errors = await openScene(page, { keepHelp: true });
+
+      // `poll`, а не однократная проверка: колонку меряют после раскладки, и
+      // карточка отходит на несколько кадров позже, чем появляется кнопка.
+      await expect.poll(() => closeCover(page)).toBeNull();
+
+      await page.locator('#help .overlay-close').click();
+      await expect(page.locator('#help')).toHaveClass(/closed/);
+
+      expectNoErrors(errors);
+    });
+  }
+
+  /*
+   * Раскрытое окно расширяет колонку, и карточка обязана отойти и от него:
+   * под окном крестик ✕ виден, но не нажимается.
+   *
+   * На низком экране окно лежит поверх карточки - так устроено само окно: оно
+   * живёт и остаётся кликабельным, пока открыта справка (по нему летят к
+   * событию, не закрывая справку), поэтому там эта проверка не работает.
+   */
+  test('раскрытое окно колонки не накрывает крестик справки', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 600 });
+    const errors = await openScene(page, { keepHelp: true });
+
+    await page.keyboard.press('KeyB');
+    await expect(page.locator('.bodies-row').first()).toBeVisible();
+    await expect.poll(() => closeCover(page)).toBeNull();
+
+    // Окно видов шире списка тел, и карточка уходит от него дальше.
+    await page.keyboard.press('KeyV');
+    await expect.poll(() => closeCover(page)).toBeNull();
+
+    await page.locator('#help .overlay-close').click();
+    await expect(page.locator('#help')).toHaveClass(/closed/);
+
+    expectNoErrors(errors);
+  });
+
   test('список тел сворачивается и разворачивается', async ({ page }) => {
     await openScene(page);
 
