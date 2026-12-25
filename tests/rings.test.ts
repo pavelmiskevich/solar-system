@@ -5,6 +5,7 @@ import { APPEARANCE } from '../src/data/appearance';
 import { julianDayFromDate } from '../src/core/units';
 import { PlanetRings, packBands } from '../src/scene/rings';
 import { SolarSystem } from '../src/scene/system';
+import ringFrag from '../src/shaders/ring.frag.glsl?raw';
 
 /** Видимый радиус Солнца, км: в этих проверках размеры не раздуваются. */
 const SUN_RADIUS = 696_000;
@@ -208,5 +209,85 @@ describe('кольца к Солнцу', () => {
 
     expect(earth.rings).toBeNull();
     expect(earth.ringSunElevation).toBe(0);
+  });
+});
+
+/**
+ * Вклад полосы в кадр при NormalBlending (#289).
+ *
+ * Материал колец смешивается как rgb·alpha + bg·(1−alpha), то есть видеокарта
+ * ещё раз множит цвет на альфу. Альфа (grazing) уже несёт оптическую толщину
+ * полосы, и если цвет тоже умножен на density, вклад полосы падает до
+ * density²: субпиксельные кольца Урана тускнеют в десятки раз, а Сатурново C
+ * и деление Кассини проваливаются относительно B.
+ *
+ * Ядро ниже - арифметика смешивания из ring.frag.glsl; за тем, чтобы файл ей
+ * соответствовал, следит сторож в конце.
+ */
+describe('вклад полосы в кадр', () => {
+  /** alpha полосы в шейдере: grazing. */
+  const grazing = (density: number, mu: number) =>
+    Math.min(1, Math.max(0, density / Math.max(mu, 0.08)));
+
+  /** Вклад полосы после правки: rgb - яркость поверхности, непрозрачность в alpha. */
+  const contribution = (density: number, mu: number) => grazing(density, mu);
+
+  /** Как было раньше: rgb тоже умножен на density, и смешивание возводит вклад в квадрат. */
+  const squared = (density: number, mu: number) => density * grazing(density, mu);
+
+  it('яркость C к B Сатурна соответствует отношению их плотностей', () => {
+    // Пояс C 0,28 против насыщенной B 0,95 при высоком угле (mu = 0,9).
+    const expected = 0.28 / 0.95;
+    const ratio = contribution(0.28, 0.9) / contribution(0.95, 0.9);
+
+    expect(ratio).toBeGreaterThan(expected * 0.85);
+    expect(ratio).toBeLessThan(expected * 1.6);
+
+    // Квадратичная запись занижала C более чем втрое - именно это правит #289.
+    expect(squared(0.28, 0.9) / squared(0.95, 0.9)).toBeLessThan(expected * 0.5);
+  });
+
+  it('субпиксельные кольца Урана: поток пропорционален ширине, а не её квадрату', () => {
+    // Кольцо тоньше пикселя рисуется пикселем и во столько же раз тусклее
+    // (rings.glsl), и вклад обязан остаться линейным по этой поправке.
+    const pixel = 91; // км на пиксель в 1080p с четырёх радиусов Урана
+    const densityOf = (band: { inner: number; outer: number; density: number }) =>
+      band.density * Math.min(1, (band.outer - band.inner) / pixel);
+
+    const epsilon = uranus.bands.at(-1)!;
+    const alphaBeta = uranus.bands.find((b) => b.outer - b.inner === 7)!;
+    const expected = densityOf(alphaBeta) / densityOf(epsilon);
+
+    expect(contribution(densityOf(alphaBeta), 1) / contribution(densityOf(epsilon), 1)).toBeCloseTo(
+      expected,
+      10,
+    );
+
+    // По-старому поток терял ещё раз во столько же раз: квадрат плотности.
+    const lost = squared(densityOf(alphaBeta), 1) / squared(densityOf(epsilon), 1);
+    expect(lost).toBeLessThan(expected / 2);
+  });
+
+  it('шейдер не множит цвет полосы на density при обычной альфе', () => {
+    const colorLine = ringFrag
+      .split('\n')
+      .find((line) => line.trim().startsWith('vec3 color ='));
+    expect(colorLine, 'в ring.frag.glsl пропала строка цвета').toBeDefined();
+    expect(colorLine).not.toMatch(/\bdensity\b/);
+    expect(ringFrag).toContain('gl_FragColor = vec4(color, grazing)');
+
+    // Сторожа работает в паре с blending: смешивание осталось непроумноженным,
+    // и переносить density обратно можно только вместе с premultiplied.
+    const material = new PlanetRings({
+      inner: saturn.inner,
+      outer: saturn.outer,
+      color: saturn.color,
+      bands: saturn.bands,
+      ringlets: saturn.ringlets,
+      equatorial: 60268,
+      polar: 54364,
+    }).mesh.material;
+    expect(material.premultipliedAlpha).toBe(false);
+    expect(material.transparent).toBe(true);
   });
 });

@@ -230,7 +230,11 @@ test.describe('перелёты', () => {
       await page.mouse.move(box.x + box.width / 2 + (box.width / 3) * (i / 6), box.y + box.height / 2);
     }
     await page.mouse.up();
-    await page.waitForTimeout(1500);
+    // Инерция вращения и сглаживание взгляда укладываются в полтора секунды
+    // модельного времени. Ждать надо кадров, а не настенного времени: шаг
+    // кадра ограничен сверху, и на медленном раннере за ту же паузу затухание
+    // проходит не целиком - проверка ловила бы ещё движущуюся камеру (#305).
+    await waitForFrames(page, 90);
 
     const after = await page.evaluate(() => {
       const body = window.sim.system.find('saturn');

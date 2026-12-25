@@ -195,6 +195,17 @@ describe('вид с поверхности', () => {
     expect(Math.abs(altitude - radiusOf('jupiter') - OBSERVER_ALTITUDE_KM)).toBeLessThan(1);
   });
 
+  it('вид называет планету, на которой стоит наблюдатель', () => {
+    const event = ioShadow();
+    expect(surfaceEclipseView('io', 'jupiter', event.jd)?.host).toBe('jupiter');
+
+    // Строка списка предлагает тот же кадр - и обязана нести хозяина: без него
+    // показанному виду не удерживать камеру под собой.
+    const row = describeEvent(event).state.view;
+    if (row.kind !== 'free') throw new Error('строка тени спутника не ведёт на поверхность');
+    expect(row.host).toBe('jupiter');
+  });
+
   it('для частной тени Деймоса 4 января 2026 года список предлагает внешний вид Марса', () => {
     const start = jd('2026-01-04T00:00:00Z');
     const row = visibleRows(upcomingEvents(start, 0.01), start).find(

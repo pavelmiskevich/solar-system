@@ -179,4 +179,35 @@ describe('модельное время цикла кадров', () => {
     expect(advance).toBeGreaterThan(20);
     expect(advance).toBeLessThan(21);
   });
+
+  it('шаг анимации не бывает отрицательным', () => {
+    // Первый callback requestAnimationFrame приходит с меткой текущего кадра
+    // vsync, которая нередко опережает performance.now(), запомненный start():
+    // raw выходит отрицательным. Засчитанное время кадра зажато нулём и так, а
+    // шаг анимации уходил в камеру, экспозицию и подписи со знаком минус.
+    let nowMs = FIRST_FRAME_MS;
+    const scheduled: Array<(now: number) => void> = [];
+
+    vi.stubGlobal('performance', { now: () => nowMs });
+    vi.stubGlobal('requestAnimationFrame', (callback: (now: number) => void) => {
+      scheduled.push(callback);
+      return scheduled.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => {
+      scheduled.length = 0;
+    });
+
+    const steps: number[] = [];
+    const loop = new RenderLoop((dt) => void steps.push(dt), realTimeClock(FIRST_FRAME_MS));
+    loop.start();
+
+    nowMs -= 5; // метка прибыла на 5 мс раньше момента start()
+    scheduled.shift()!(nowMs);
+    nowMs += 16;
+    scheduled.shift()!(nowMs);
+    loop.stop();
+
+    expect(steps[0]).toBe(0);
+    expect(steps[1]).toBeCloseTo(0.016, 9);
+  });
 });

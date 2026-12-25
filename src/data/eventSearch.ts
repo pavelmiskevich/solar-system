@@ -21,15 +21,28 @@ interface PendingSearch {
   from: number;
   to: number;
   resolve: (events: AstronomicalEvent[]) => void;
+  reject: (error: unknown) => void;
 }
 
 let worker: Worker | null | undefined;
 let nextId = 0;
 const pending = new Map<number, PendingSearch>();
 
-/** Поиск в главном потоке, в следующем такте. */
+/**
+ * Поиск в главном потоке, в следующем такте. Ошибка расчёта роняет промис:
+ * без reject он висел бы на «ищу» вечно, а так у вызывающей стороны есть шанс
+ * поиск повторить.
+ */
 function searchHere(from: number, to: number): Promise<AstronomicalEvent[]> {
-  return new Promise((resolve) => setTimeout(() => resolve(findEvents(from, to)), 0));
+  return new Promise((resolve, reject) =>
+    setTimeout(() => {
+      try {
+        resolve(findEvents(from, to));
+      } catch (error) {
+        reject(error);
+      }
+    }, 0),
+  );
 }
 
 /** Отказаться от потока и досчитать его запросы здесь. */
@@ -38,7 +51,9 @@ function abandonWorker(): void {
   worker = null;
   const waiting = [...pending.values()];
   pending.clear();
-  for (const search of waiting) void searchHere(search.from, search.to).then(search.resolve);
+  for (const search of waiting) {
+    searchHere(search.from, search.to).then(search.resolve, search.reject);
+  }
 }
 
 function backgroundWorker(): Worker | null {
@@ -70,8 +85,15 @@ export function searchEvents(from: number, to: number): Promise<AstronomicalEven
   if (!background) return searchHere(from, to);
 
   const id = nextId++;
-  return new Promise((resolve) => {
-    pending.set(id, { from, to, resolve });
-    background.postMessage({ id, from, to } satisfies EventSearchRequest);
+  return new Promise((resolve, reject) => {
+    pending.set(id, { from, to, resolve, reject });
+    try {
+      background.postMessage({ id, from, to } satisfies EventSearchRequest);
+    } catch (error) {
+      // Поток не принял запрос - досчитаем здесь, иначе он ждал бы ответа,
+      // которого не будет никогда.
+      pending.delete(id);
+      searchHere(from, to).then(resolve, reject);
+    }
   });
 }
