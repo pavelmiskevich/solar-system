@@ -127,7 +127,10 @@ test.describe('рендеринг', () => {
       );
     });
 
-    await page.waitForTimeout(3000);
+    // Экспозиция подтягивается полторы секунды, и без этой паузы яркость
+    // мерилась бы на полпути. Ждём стабильность по кадрам, а не настенную
+    // паузу: на подвешенном растере секундомер соврёт (#305).
+    await waitForStableExposure(page);
     await waitForFrames(page, 3);
 
     const shot = (await page.screenshot()).toString('base64');

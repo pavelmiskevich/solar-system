@@ -2,7 +2,13 @@ import { expect, test, type Page } from '@playwright/test';
 import { Vector3 } from 'three';
 
 import { galacticBasis } from '../src/physics/frames';
-import { expectNoErrors, frameLight, openScene, waitForFrames } from './helpers';
+import {
+  expectNoErrors,
+  frameLight,
+  openScene,
+  waitForFrames,
+  waitForStableExposure,
+} from './helpers';
 
 /**
  * Млечный Путь.
@@ -29,7 +35,9 @@ async function lookTowards(page: Page, direction: Vector3): Promise<void> {
     towards,
   );
 
-  await page.waitForTimeout(2500);
+  // Экспозиция подтягивается полторы секунды; ждём её стабильность по кадрам,
+  // а не настенную паузу: на подвешенном растере секундомер соврёт (#305).
+  await waitForStableExposure(page);
   await waitForFrames(page, 3);
 }
 
