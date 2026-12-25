@@ -310,6 +310,32 @@ test.describe('экскурсия на сенсорном экране', () => {
     expectNoErrors(errors);
   });
 
+  /*
+   * Путь протаскивания не переживает свой жест (#282).
+   *
+   * Поворот пальцем оставляет за собой путь, по которому подавитель щелчков
+   * узнаёт конец протаскивания, - но само касательное протаскивание щелчка не
+   * даёт, и гасить ему нечего. Во время экскурсии касание осмотру не
+   * отдаётся и путь не обнуляется, поэтому первый щелчок тапа списывался на
+   * прежний жест: экскурсия обрывалась, а тело под пальцем не отзывалось.
+   */
+  test('тап по телу после поворота пальцем долетает до него', async ({ page }) => {
+    const errors = await openScene(page);
+
+    await drag(page, { x: 200, y: 260 }, { x: 210, y: 520 });
+
+    await startEndlessTour(page);
+    // Экскурсия пришла и стоит у Солнца: его диск держит середину кадра.
+    expect(await page.evaluate(() => window.sim.tour.stop)).toBe('sun');
+
+    await page.touchscreen.tap(210, 380);
+
+    await expect.poll(() => page.evaluate(() => window.sim.travel.targetId)).toBe('sun');
+    expect(await page.evaluate(() => window.sim.tour.isActive)).toBe(false);
+
+    expectNoErrors(errors);
+  });
+
   test('вертикальное протаскивание по-прежнему обрывает её', async ({ page }) => {
     const errors = await openScene(page);
 
