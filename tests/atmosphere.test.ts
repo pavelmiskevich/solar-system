@@ -1,6 +1,7 @@
 import { BackSide, FrontSide, Group, PerspectiveCamera, Vector3, Vector4 } from 'three';
 import { describe, expect, it } from 'vitest';
 
+import { AU, SUN_RADIUS } from '../src/core/units';
 import { APPEARANCE } from '../src/data/appearance';
 import { Atmosphere } from '../src/scene/atmosphere';
 
@@ -20,8 +21,6 @@ const earth = APPEARANCE.earth!;
 const EARTH_RADIUS = 6378;
 const MOON_RADIUS = 1737.4;
 const MOON_DISTANCE = 384_400;
-const SUN_RADIUS = 696_000;
-const AU = 149_597_870.7;
 
 /** Планета не в начале координат: так видно, вычтено ли её положение. */
 const BODY = new Vector3(1.0e8, 2.0e7, -3.0e7);
@@ -191,21 +190,26 @@ describe('затмение на слое рассеяния', () => {
     return atmosphere;
   }
 
-  /** Луна на четверти миллиона километров от Земли, поперёк направления на Солнце. */
-  const moon = (k: number) => new Vector4(BODY.x, BODY.y, BODY.z + MOON_DISTANCE, MOON_RADIUS * k);
+  /**
+   * Луна на четверти миллиона километров от Земли, поперёк направления на
+   * Солнце, - в координатах сцены под множителем k: раздувание множит и её
+   * радиус, и её орбиту.
+   */
+  const moon = (k: number) =>
+    new Vector4(BODY.x, BODY.y, BODY.z + MOON_DISTANCE * k, MOON_RADIUS * k);
 
   it('заслоняющее тело приходит в шейдер в километрах от центра планеты', () => {
     const atmosphere = shell();
     const k = 4;
 
-    atmosphere.update(SUN, BODY, camera(), k, [moon(k)], SUN_RADIUS * k);
+    atmosphere.update(SUN, BODY, camera(), k, [moon(k)]);
 
     const casters = atmosphere.mesh.material.uniforms.uEclipseCasters!.value as Vector4[];
     // Начало координат - центр планеты, оси - её собственные, длины - настоящие
     // километры: те же, в которых задана и геометрия оболочки.
     expect(casters[0]!.x).toBeCloseTo(0, 6);
     expect(casters[0]!.y).toBeCloseTo(0, 6);
-    expect(casters[0]!.z).toBeCloseTo(MOON_DISTANCE / k, 6);
+    expect(casters[0]!.z).toBeCloseTo(MOON_DISTANCE, 6);
     expect(casters[0]!.w).toBeCloseTo(MOON_RADIUS, 6);
   });
 
@@ -216,7 +220,7 @@ describe('затмение на слое рассеяния', () => {
     // они, и тень на воздухе поехала бы относительно тени на земле.
     const angles = [1, 4, 25].map((k) => {
       const atmosphere = shell();
-      atmosphere.update(SUN, BODY, camera(), k, [moon(k)], SUN_RADIUS * k);
+      atmosphere.update(SUN, BODY, camera(), k, [moon(k)]);
       const uniforms = atmosphere.mesh.material.uniforms;
       const caster = (uniforms.uEclipseCasters!.value as Vector4[])[0]!;
 
@@ -224,20 +228,22 @@ describe('затмение на слое рассеяния', () => {
         caster: caster.w / Math.hypot(caster.x, caster.y, caster.z),
         sun: (uniforms.uSunRadius!.value as number) / (uniforms.uSunDistance!.value as number),
       };
-      // То же самое в координатах сцены: раздувание размеров множит радиусы и
-      // не трогает расстояния, поэтому оба угла растут вместе с множителем.
-      const inScene = { caster: (MOON_RADIUS * k) / MOON_DISTANCE, sun: (SUN_RADIUS * k) / AU };
+      // То же самое в координатах сцены: сосед раздут вместе со своей орбитой,
+      // поэтому его угол от множителя не зависит; Солнце тоже настоящее - оно
+      // стоит на настоящем расстоянии, и ползунок размеров его не касается.
+      const inScene = { caster: MOON_RADIUS / MOON_DISTANCE, sun: SUN_RADIUS / AU };
 
       expect(inLayer.caster).toBeCloseTo(inScene.caster, 12);
       expect(inLayer.sun).toBeCloseTo(inScene.sun, 12);
       return inLayer;
     });
 
-    // А их отношение от множителя не зависит вовсе - и не должно: им решается,
+    // И оба угла от множителя не зависят вовсе - и не должны: ими решается,
     // выйдет затмение полным или кольцеобразным, и раздувание размеров такое
     // решать не вправе.
     for (const angle of angles) {
-      expect(angle.caster / angle.sun).toBeCloseTo(angles[0]!.caster / angles[0]!.sun, 12);
+      expect(angle.caster / angles[0]!.caster).toBeCloseTo(1, 12);
+      expect(angle.sun / angles[0]!.sun).toBeCloseTo(1, 12);
     }
     // И число настоящее: Луна и Солнце с Земли видны почти одинаковыми - из
     // этого совпадения и получаются полные солнечные затмения.
@@ -257,7 +263,7 @@ describe('затмение на слое рассеяния', () => {
     group.add(atmosphere.mesh);
     group.quaternion.setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 2);
 
-    atmosphere.update(SUN, BODY, camera(), 1, [moon(1)], SUN_RADIUS);
+    atmosphere.update(SUN, BODY, camera(), 1, [moon(1)]);
 
     const caster = (atmosphere.mesh.material.uniforms.uEclipseCasters!.value as Vector4[])[0]!;
     // В собственных осях повёрнутой планеты сосед уезжает навстречу: четверть

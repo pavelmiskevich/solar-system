@@ -11,7 +11,7 @@ import {
   type PerspectiveCamera,
 } from 'three';
 
-import { SOLAR_IRRADIANCE_SCALE } from '../core/units';
+import { SOLAR_IRRADIANCE_SCALE, SUN_RADIUS } from '../core/units';
 import type { Scattering } from '../data/appearance';
 import eclipseGlsl from '../shaders/lib/eclipse.glsl?raw';
 import atmosphereVert from '../shaders/atmosphere.vert.glsl?raw';
@@ -135,7 +135,6 @@ export class Atmosphere {
    * @param casters заслоняющие тела в координатах сцены: xyz - центр,
    *        w - видимый радиус. Те же слоты, что ушли в шейдер поверхности:
    *        тень на воздухе обязана лежать там же, где тень на земле
-   * @param sunRadius видимый радиус Солнца, км
    */
   update(
     sunRenderPosition: Vector3,
@@ -143,7 +142,6 @@ export class Atmosphere {
     camera: PerspectiveCamera,
     scale: number,
     casters: readonly Vector4[] = [],
-    sunRadius = 0,
   ): void {
     const parent = this.mesh.parent;
     if (!parent) return;
@@ -178,14 +176,17 @@ export class Atmosphere {
 
     // Затмение: соседнее тело закрывает Солнце не всей планете, а пятну на ней
     // в тысячи километров, - значит, и заслоняющее тело нужно шейдеру целиком,
-    // положением, а не одним лишь направлением. Делится на тот же множитель
-    // размеров, что и всё остальное: раздувание множит радиусы и не трогает
-    // расстояния, и деление возвращает и то и другое к одним километрам.
+    // положением, а не одним лишь направлением. Соседа делим на тот же
+    // множитель размеров, что и всё остальное: раздувание множит и его радиус,
+    // и его орбиту, и деление возвращает его к настоящим километрам. Солнце
+    // же остаётся как есть: оно стоит на настоящем расстоянии, поэтому его
+    // радиус и расстояние уходят без множителя, - иначе при ×10 Солнце в
+    // шейдере росло бы вдесятеро, и тень соседа в нём исчезала.
     const slots = uniforms.uEclipseCasters?.value as Vector4[] | undefined;
     if (slots) {
       const k = scale || 1;
-      uniforms.uSunRadius!.value = sunRadius / k;
-      uniforms.uSunDistance!.value = distance / k;
+      uniforms.uSunRadius!.value = SUN_RADIUS;
+      uniforms.uSunDistance!.value = distance;
 
       for (let i = 0; i < slots.length; i++) {
         const caster = casters[i];

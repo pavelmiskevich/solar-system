@@ -22,7 +22,7 @@ import {
   type BodyDefinition,
 } from '../data/bodies';
 import { APPEARANCE, type Appearance } from '../data/appearance';
-import { AU, DEG } from '../core/units';
+import { AU, DEG, SUN_RADIUS } from '../core/units';
 import {
   illuminatedFraction,
   reflectedIrradianceFraction,
@@ -232,22 +232,13 @@ export class SolarSystem {
    * @param sunRenderPosition положение Солнца в координатах сцены
    * @param elapsed время от запуска, с - им живут облака и вихри
    */
-  /**
-   * @param sunRadius видимый радиус Солнца, км - по нему считается, какую долю
-   *        его диска закрывает сосед: полутень, полная фаза или кольцо
-   */
-  updateLighting(
-    sunRenderPosition: Vector3,
-    sunRadius: number,
-    elapsed: number,
-    camera: PerspectiveCamera,
-  ): void {
+  updateLighting(sunRenderPosition: Vector3, elapsed: number, camera: PerspectiveCamera): void {
     for (const body of this.bodies) {
       const uniforms = body.mesh.material.uniforms;
       (uniforms.uSunPosition!.value as Vector3).copy(sunRenderPosition);
       uniforms.uTime!.value = elapsed;
 
-      this.updateEclipseCasters(body, sunRadius);
+      this.updateEclipseCasters(body);
 
       if (body.rings) {
         // Тень колец и сами кольца считаются в системе координат тела:
@@ -279,7 +270,6 @@ export class SolarSystem {
         camera,
         this.sizeExaggeration,
         (uniforms.uEclipseCasters?.value as Vector4[] | undefined) ?? [],
-        sunRadius,
       );
     }
 
@@ -300,12 +290,18 @@ export class SolarSystem {
    * Позиции берутся из сцены каждый кадр, а не из данных: тень обязана идти
    * ровно за тем телом, которое нарисовано, - иначе она поедет относительно
    * него на любом раздувании размеров или сдвиге начала координат.
+   *
+   * Радиус же Солнца уходит настоящий, а не видимый: угловой размер Солнца
+   * на небе от ползунка размеров не зависит. Соседи раздуваются вместе со
+   * своими орбитами и остаются согласованными с планетой, а Солнце стоит на
+   * настоящем расстоянии - раздутый его радиус при ×10 раздувал и его диск,
+   * и тень соседа таяла в k² раз.
    */
-  private updateEclipseCasters(body: Body, sunRadius: number): void {
+  private updateEclipseCasters(body: Body): void {
     if (body.eclipseCasters.length === 0) return;
 
     const uniforms = body.mesh.material.uniforms;
-    uniforms.uSunRadius!.value = sunRadius;
+    uniforms.uSunRadius!.value = SUN_RADIUS;
     const slots = uniforms.uEclipseCasters!.value as Vector4[];
     const air = uniforms.uEclipseAir!.value as number[];
 

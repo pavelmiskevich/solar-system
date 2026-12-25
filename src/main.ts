@@ -935,7 +935,7 @@ const loop = new RenderLoop((dt, elapsed, frameSeconds) => {
   // Солнца - а на ночной стороне это фара яркостью в 10⁸, из-за которой
   // экспозиция проваливается в нижний предел прямо на старте.
   sun.update(elapsed, viewport.camera, billboardHeightPx);
-  system.updateLighting(sun.group.position, sun.visualRadius, elapsed, viewport.camera);
+  system.updateLighting(sun.group.position, elapsed, viewport.camera);
   const frameLuminance = luminance.measure(dt, viewport.renderer, viewport.scene, viewport.camera, [
     milkyWay.mesh,
     starfield.points,
