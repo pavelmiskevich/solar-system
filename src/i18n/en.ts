@@ -54,7 +54,9 @@ function listNames(ids: readonly string[]): string {
 
 /** Единственное и множественное: «1 day/s», но «7 days/s». */
 function plural(value: string, one: string, many: string): string {
-  return Number(value) === 1 ? one : many;
+  // Число берётся по модулю: обратный ход часов даёт «-1», а единственное
+  // число в английском считается по величине — «-1 day/s», не «-1 days/s».
+  return Math.abs(Number(value)) === 1 ? one : many;
 }
 
 const PHASES: Readonly<Record<EclipsePhase, string>> = {
