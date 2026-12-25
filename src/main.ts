@@ -899,7 +899,16 @@ const loop = new RenderLoop((dt, elapsed, frameSeconds) => {
 
   // Экспозиция считается до всего, что от неё зависит: точки тел, звёзды и
   // линии орбит компенсируют её, чтобы небо не разгоралось при удалении.
-  // Небо и точки в измерение не входят: их яркость экспозицию компенсирует.
+  // Небо и точки в измерение не входят: их яркость экспозиции не подчиняется.
+  //
+  // Освещение поверхностей обновляется до замера, а не после: measure()
+  // перерисовывает сцену, и к этому моменту uSunPosition, uEclipseCasters и
+  // солнце на небе обязаны описывать текущий кадр. Иначе на первом же кадре
+  // после загрузки или телепорта планеты освещаются устаревшим положением
+  // Солнца - а на ночной стороне это фара яркостью в 10⁸, из-за которой
+  // экспозиция проваливается в нижний предел прямо на старте.
+  sun.update(elapsed, viewport.camera, viewport.renderer.domElement.height);
+  system.updateLighting(sun.group.position, sun.visualRadius, elapsed, viewport.camera);
   const frameLuminance = luminance.measure(dt, viewport.renderer, viewport.scene, viewport.camera, [
     milkyWay.mesh,
     starfield.points,
@@ -913,8 +922,6 @@ const loop = new RenderLoop((dt, elapsed, frameSeconds) => {
   ]);
   viewport.exposure = exposure.update(dt, distanceToSun, frameLuminance);
 
-  sun.update(elapsed, viewport.camera, viewport.renderer.domElement.height);
-  system.updateLighting(sun.group.position, sun.visualRadius, elapsed, viewport.camera);
   system.updatePoints(
     viewport.camera,
     viewport.renderer.domElement.height,
@@ -1072,6 +1079,7 @@ function debugAccess() {
     frame,
     orbit,
     quality,
+    luminance,
     tour,
     starfield,
     asteroids,
