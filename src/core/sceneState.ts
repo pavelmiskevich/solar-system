@@ -39,6 +39,15 @@ export interface FreeView {
   yaw: number;
   /** Тангаж, градусы. */
   pitch: number;
+  /**
+   * Планета, на которой стоит наблюдатель.
+   *
+   * Взгляд у такого вида свободный - он направлен на небо, а не на тело, - но
+   * точка наблюдения принадлежит планете: стоящий под тенью спутника обязан
+   * ехать вместе с планетой, а не оставаться в пустоте, откуда та уходит. Без
+   * хозяина вид свободен по-настоящему - так смотрят на парад планет с места.
+   */
+  host?: string;
 }
 
 export interface SceneState {
@@ -142,6 +151,10 @@ export function encodeSceneState(state: SceneState): string {
     search.set('z', round(view.position[2], 1));
     search.set('yaw', round(view.yaw, 2));
     search.set('pitch', round(view.pitch, 2));
+    // Планета наблюдателя: без неё ссылка поставила бы камеру в точку и
+    // отпустила бы её, и человек, переславший затмение, прислал бы кадр, в
+    // котором планета уходит из-под наблюдателя у него на глазах.
+    if (view.host) search.set('host', view.host);
   }
 
   if (state.language) search.set('lang', state.language);
@@ -208,12 +221,19 @@ function decodeView(query: URLSearchParams): BodyView | FreeView | undefined {
   if (x === null || y === null || z === null) return undefined;
   if (Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) > MAX_DISTANCE) return undefined;
 
-  return {
+  const view: FreeView = {
     kind: 'free',
     position: [x, y, z],
     yaw: wrapDegrees(number(query.get('yaw')) ?? 0),
     pitch: clamp(number(query.get('pitch')) ?? 0, -MAX_ELEVATION, MAX_ELEVATION),
   };
+
+  // Планета наблюдателя сверяется со списком тел, как привязка выше: держаться
+  // за то, чего в сцене нет, нечем.
+  const host = query.get('host');
+  if (host && bodyById(host)) view.host = host;
+
+  return view;
 }
 
 /** Дата сцены в виде, который читается в ссылке: `2032-06-01T12:00:00Z`. */

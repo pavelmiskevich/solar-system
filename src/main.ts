@@ -393,6 +393,10 @@ const views = new ViewPresenter({
   sunPosition: sun.worldPosition,
   findTarget,
   resetBodySizes: () => setSizePreset(0),
+  // Наблюдателю на планете нужна планета даты вида: положения пересчитываются
+  // тем же способом, что и в кадре, - повторный вызов на тех же сутках ничего
+  // не двигает, и следующий кадр получает нулевой переезд.
+  placeBodies: (jd) => system.update(jd),
   stopTour: () => tour.cancel(),
   // Вид выбран человеком, поэтому поздравление уходит вместе с экскурсией.
   dismissGreeting: () => dismissGreeting(),
