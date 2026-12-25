@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildCatalog, REQUIRED_COLUMNS } from '../scripts/star-catalog.mjs';
+import { buildCatalog, parseStars, REQUIRED_COLUMNS } from '../scripts/star-catalog.mjs';
 
 /**
  * Подставной CSV в формате HYG: те же колонки, пара звёзд.
@@ -67,5 +67,38 @@ describe('сборка звёздного каталога', () => {
     expect(() =>
       buildCatalog(csv(REQUIRED_COLUMNS, [sun, noCoordinates, SIRIUS]), { source, minStars: 2 }),
     ).toThrow(/отобрано 1 звёзд/);
+  });
+});
+
+describe('пустые ячейки источника', () => {
+  /** Одна строка HYG: Сириус, у которого затёрты отдельные ячейки. */
+  function one(overrides: Record<string, string>): string {
+    return csv(REQUIRED_COLUMNS, [{ ...SIRIUS, ...overrides }]);
+  }
+
+  it('пустой ci получает запасные 0.65, а не ноль', () => {
+    const [empty] = parseStars(one({ ci: '' }), { minStars: 0 });
+    const [explicit] = parseStars(one({ ci: '0.65' }), { minStars: 0 });
+    const [blank] = parseStars(one({ ci: '  ' }), { minStars: 0 });
+
+    expect(empty?.ci).toBe(0.65);
+    expect(blank?.ci).toBe(0.65);
+    expect(empty?.ci).toBe(explicit?.ci);
+  });
+
+  it('пустая mag не делает звезду нулевой величины', () => {
+    // Number('') - это ноль, то есть звезда нулевой величины: ярче Сириуса и
+    // нарисованная там, где её нет.
+    expect(parseStars(one({ mag: '' }), { minStars: 0 })).toEqual([]);
+  });
+
+  it('пустые ra и dec не ставят звезду в точку (0, 0)', () => {
+    expect(parseStars(one({ ra: '' }), { minStars: 0 })).toEqual([]);
+    expect(parseStars(one({ dec: '' }), { minStars: 0 })).toEqual([]);
+  });
+
+  it('пустые rarad и decrad не уходят в sky.generated.ts как NaN', () => {
+    expect(parseStars(one({ rarad: '' }), { minStars: 0 })).toEqual([]);
+    expect(parseStars(one({ decrad: '' }), { minStars: 0 })).toEqual([]);
   });
 });
