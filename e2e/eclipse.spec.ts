@@ -1,6 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 
-import { expectNoErrors, frameLight, openScene, waitForFrames } from './helpers';
+import {
+  expectNoErrors,
+  frameLight,
+  openScene,
+  waitForFrames,
+  waitForStableExposure,
+} from './helpers';
 
 /**
  * Затмения.
@@ -100,8 +106,9 @@ async function lookDown(
   );
 
   // Экспозиция подтягивается полторы секунды, и без этой паузы яркость кадра
-  // мерилась бы на полпути к своему значению.
-  await page.waitForTimeout(2500);
+  // мерилась бы на полпути к своему значению. Ждём стабильность по кадрам, а
+  // не настенную паузу: на подвешенном растере секундомер соврёт (#305).
+  await waitForStableExposure(page);
   await waitForFrames(page, 3);
 }
 

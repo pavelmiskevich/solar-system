@@ -20,3 +20,5 @@ export function planShards(files: SpecFile[], durations: Record<string, number>,
 export function checkPlan(shards: { files: string[] }[], files: string[]): void;
 
 export function fileFilters(shardFiles: string[], allFiles: string[], rootDir: string, cwd: string): string[];
+
+export function formatSeconds(s: number): string;
