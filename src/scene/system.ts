@@ -170,6 +170,7 @@ export class SolarSystem {
     if (appearance.scattering) {
       atmosphere = new Atmosphere({
         radius: definition.radius,
+        polarRadius: definition.polarRadius,
         scattering: appearance.scattering,
         eclipseCasters: casters.length,
       });

@@ -22,6 +22,7 @@ uniform vec3 uCameraLocal;
 uniform vec3 uSunLocal;
 
 uniform float uPlanetRadius;
+uniform float uPlanetPolar;
 uniform float uAtmosphereRadius;
 
 /** Коэффициенты рассеяния, 1/км, и высоты однородной атмосферы, км. */
@@ -70,6 +71,44 @@ vec2 raySphere(vec3 origin, vec3 direction, float r) {
   return vec2(-b - root, -b + root);
 }
 
+/** Полуоси планеты: меш - эллипсоид, сжатый к оси вращения (локальный y). */
+vec3 planetAxes() {
+  return vec3(uPlanetRadius, uPlanetPolar, uPlanetRadius);
+}
+
+/**
+ * Пересечение луча с планетой-эллипсоидом.
+ *
+ * Сжатие снимается тем же приёмом, что у колец и теней на поверхности: луч
+ * и начало координат сжимаются вдоль оси вращения, эллипсоид становится
+ * единичной сферой, а параметр луча при этом не меняется - обратные длины
+ * возвращаются теми же километрами. Сфера вместо эллипсоида резала бы луч
+ * над полюсом в двадцати с лишним километрах над поверхностью, теряя весь
+ * приземный воздух, - а под этой отметкой и вовсе выбрасывала бы кадр.
+ */
+vec2 rayEllipsoid(vec3 origin, vec3 direction) {
+  vec3 axes = planetAxes();
+  vec3 o = origin / axes;
+  // Направление после сжатия перестаёт быть единичным - параметр луча
+  // решает полная квадратная форма, а не её сферическое сокращение.
+  vec3 d = direction / axes;
+  float a = dot(d, d);
+  float b = dot(o, d);
+  float c = dot(o, o) - 1.0;
+  float d2 = b * b - a * c;
+  if (d2 < 0.0) return vec2(1.0, -1.0);
+
+  float root = sqrt(d2);
+  return vec2((-b - root) / a, (-b + root) / a);
+}
+
+/** Высота точки над поверхностью эллипсоида, км: по ней считается воздух. */
+float surfaceHeight(vec3 point) {
+  float l = length(point);
+  float scaled = length(point / planetAxes());
+  return l - l / scaled;
+}
+
 /** Плотность воздуха на высоте h по двум шкалам: молекулы и аэрозоль. */
 vec2 density(float height) {
   return exp(-max(height, 0.0) / vec2(uScaleHeight, uMieHeight));
@@ -110,7 +149,10 @@ void main() {
   float far = atmosphere.y;
 
   // Планета перекрывает луч: дальше её поверхности рассеивать нечего.
-  vec2 planet = raySphere(uCameraLocal, direction, uPlanetRadius);
+  // Эллипсоидом, а не сферой: над полюсом поверхность ниже экваториального
+  // радиуса, и сфера резала бы воздух над ней - вплоть до полного выкидыша
+  // кадра, когда камера опускается ниже этой мнимой границы.
+  vec2 planet = rayEllipsoid(uCameraLocal, direction);
   if (planet.x <= planet.y && planet.y > 0.0) far = min(far, max(planet.x, 0.0));
   if (far <= near) discard;
 
@@ -127,14 +169,14 @@ void main() {
 
   for (int i = 0; i < VIEW_STEPS; i++) {
     vec3 point = uCameraLocal + direction * (near + step * (float(i) + 0.5));
-    float height = length(point) - uPlanetRadius;
+    float height = surfaceHeight(point);
     vec2 local = density(height) * step;
     viewDepth += local;
 
     // Сколько света дошло сюда от Солнца. Луч на Солнце идёт сквозь ту же
     // атмосферу, и у терминатора этот путь в десятки раз длиннее.
     vec2 sunEdge = raySphere(point, uSunLocal, uAtmosphereRadius);
-    vec2 sunGround = raySphere(point, uSunLocal, uPlanetRadius);
+    vec2 sunGround = rayEllipsoid(point, uSunLocal);
     // Точка в тени планеты: до неё прямой свет не доходит вовсе.
     if (sunGround.x <= sunGround.y && sunGround.y > 0.0 && sunGround.x > 0.0) continue;
 
@@ -152,7 +194,7 @@ void main() {
     vec2 sunDepth = vec2(0.0);
     for (int j = 0; j < SUN_STEPS; j++) {
       vec3 sunPoint = point + uSunLocal * (sunStep * (float(j) + 0.5));
-      sunDepth += density(length(sunPoint) - uPlanetRadius) * sunStep;
+      sunDepth += density(surfaceHeight(sunPoint)) * sunStep;
     }
 
     // Ослабление по дороге туда и обратно. У аэрозоля поглощение примерно
