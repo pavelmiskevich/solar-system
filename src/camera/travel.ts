@@ -66,40 +66,39 @@ export function interpolateDistance(from: number, to: number, s: number): number
 }
 
 /**
- * Поворот направления по кратчайшей дуге.
+ * Поворот между двумя единичными направлениями по кратчайшей дуге.
  *
  * Обычная интерполяция векторов провисает внутрь: на противоположных
  * направлениях длина обращается в ноль, и камера на середине пути оказывается
  * внутри планеты. Поворот по дуге сохраняет длину и идёт вокруг цели.
  */
 export function slerpDirection(from: Vector3, to: Vector3, t: number, out = new Vector3()): Vector3 {
-  const dot = clamp(from.dot(to), -1, 1);
+  if (t <= 0) return out.copy(from);
+  if (t >= 1) return out.copy(to);
 
+  const dot = from.dot(to);
   // Почти сонаправленные векторы: дуга вырождается, обычная интерполяция точнее.
   if (dot > 0.9995) return out.copy(from).lerp(to, t).normalize();
 
-  // Противоположные: дуга не определена, любая плоскость годится - берём любую
-  // перпендикулярную ось, иначе результат зависел бы от ошибок округления.
-  if (dot < -0.9995) {
-    perpendicular.set(1, 0, 0);
-    if (Math.abs(from.x) > 0.9) perpendicular.set(0, 1, 0);
-    perpendicular.crossVectors(from, perpendicular).normalize();
-    return out.copy(from).applyAxisAngle(perpendicular, Math.PI * clamp(t, 0, 1));
+  // Вблизи 180° косинус уже может округлиться до −1, пока векторное
+  // произведение ещё задаёт и плоскость дуги, и отклонение от π (#258).
+  // from × (from + to) = from × to. Складывая почти противоположные
+  // направления до умножения, избегаем вычитания близких больших произведений.
+  rotationAxis.addVectors(from, to);
+  const sin = rotationAxis.crossVectors(from, rotationAxis).length();
+  if (sin <= Number.EPSILON) {
+    // У противоположных направлений плоскость не определена. Выбираем
+    // опорную ось вдали от from, чтобы поворот не зависел от шума округления.
+    rotationAxis.set(1, 0, 0);
+    if (Math.abs(from.x) > 0.9) rotationAxis.set(0, 1, 0);
+    rotationAxis.crossVectors(from, rotationAxis).normalize();
+  } else {
+    rotationAxis.divideScalar(sin);
   }
-
-  const angle = Math.acos(dot);
-  const sin = Math.sin(angle);
-  const a = Math.sin((1 - t) * angle) / sin;
-  const b = Math.sin(t * angle) / sin;
-
-  return out.set(
-    from.x * a + to.x * b,
-    from.y * a + to.y * b,
-    from.z * a + to.z * b,
-  ).normalize();
+  return out.copy(from).applyAxisAngle(rotationAxis, Math.atan2(sin, dot) * t).normalize();
 }
 
-const perpendicular = new Vector3();
+const rotationAxis = new Vector3();
 
 /**
  * Куда встать у цели: направление от её центра и расстояние, км.
