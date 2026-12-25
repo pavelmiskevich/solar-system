@@ -387,8 +387,9 @@ function bindPointer(options: SceneInputOptions): void {
     // а не протаскиванием, и перехватывать его нечего.
     if (event.button !== 0 || flight.isLocked || !orbit.isActive) return;
 
+    // Путь нового жеста обнулён перехватом нажатия ниже: он один видит и
+    // подписи, и экскурсию, и свободный полёт.
     dragging = true;
-    moved = 0;
     lastX = event.clientX;
     lastY = event.clientY;
     canvas.setPointerCapture(event.pointerId);
@@ -556,6 +557,28 @@ function bindPointer(options: SceneInputOptions): void {
   window.addEventListener(
     'pointerdown',
     (event) => {
+      /*
+       * Путь протаскивания живёт ровно один жест.
+       *
+       * Он гасит щелчок, которым кончилось протаскивание, а тот щелчок всегда
+       * приходит раньше следующего нажатия. Значит, пережив свой жест, путь
+       * способен погасить только чужой щелчок - и гасил: протаскивание пальцем
+       * щелчка не даёт вовсе, а мышиный не доходит до сцены, когда кнопку
+       * отпустили над панелью или за краем окна. Первый щелчок нового жеста -
+       * по подписи, планете или пустому небу - пропадал бесследно.
+       *
+       * Сбрасывается путь нажатием, а не отпусканием: к тому времени, как
+       * приходит щелчок своего жеста, нового нажатия ещё не было. Второй палец
+       * щипка - не новое нажатие в этом смысле: путь у жеста уже есть, и щипок
+       * кончается щелчком, который надо погасить.
+       *
+       * Здесь, а не в ветках ниже, потому что нажатие на сцену бывает и у
+       * подписи, которой холст не виден, и во время экскурсии, и в свободном
+       * полёте, где протаскивание мыши не начинается вовсе.
+       */
+      const firstFinger = event.pointerType !== 'touch' || gestures.fingers === 0;
+      if (event.button === 0 && isScene(event.target) && firstFinger) moved = 0;
+
       if (
         tour.isActive &&
         event.pointerType !== 'mouse' &&
@@ -566,9 +589,6 @@ function bindPointer(options: SceneInputOptions): void {
       ) {
         swipeFrom = { x: event.clientX, y: event.clientY };
         swipeOnLabel = true;
-        // Путь прошлого жеста здесь ни при чём: оставшись, он погасил бы
-        // щелчок по подписи как конец протаскивания.
-        moved = 0;
         return;
       }
 
@@ -577,9 +597,6 @@ function bindPointer(options: SceneInputOptions): void {
       if (event.pointerType !== 'touch' || tour.isActive || !isScene(event.target)) return;
 
       touchGesture = true;
-      // Новый жест начинается с чистого пути: им потом отличат касание от
-      // протаскивания. Второй палец щипка путь уже накопил - его не сбрасываем.
-      if (gestures.fingers === 0) moved = 0;
       gestures.down(event.pointerId, event.clientX, event.clientY);
     },
     true,

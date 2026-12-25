@@ -224,9 +224,11 @@ test.describe('проход с клавиатуры', () => {
     const before = await page.evaluate(() => window.sim.flight.worldPosition.toArray() as number[]);
 
     // Удержание, как у человека, который нажимает кнопку: раньше за эти
-    // 0,6 секунды камера поднималась на миллионы километров.
+    // 0,6 секунды камера поднималась на миллионы километров. Держать надо не
+    // настенное время, а кадры: на медленном растере за 0,6 с не проходило бы
+    // ни одного кадра, и проверка молча меряла бы ноль (#305).
     await page.keyboard.down('Space');
-    await page.waitForTimeout(600);
+    await waitForFrames(page, 5);
     await page.keyboard.up('Space');
     await waitForFrames(page, 3);
 
@@ -250,8 +252,10 @@ test.describe('проход с клавиатуры', () => {
     const errors = await openScene(page);
     const before = await page.evaluate(() => window.sim.flight.worldPosition.toArray() as number[]);
 
+    // Кадры, а не настенные 0,6 с: на медленных кадрах удержание иначе
+    // проходит за ноль кадров и проверка падает на ровном месте (#305).
     await page.keyboard.down('Space');
-    await page.waitForTimeout(600);
+    await waitForFrames(page, 5);
     await page.keyboard.up('Space');
     await waitForFrames(page, 3);
 
@@ -348,8 +352,10 @@ test.describe('кнопки и карточки для диктора', () => {
     expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
 
     const before = await page.evaluate(() => window.sim.flight.worldPosition.toArray() as number[]);
+    // Тот же порядок, что в проверках выше: держим пробел кадрами, а не
+    // секундомером (#305).
     await page.keyboard.down('Space');
-    await page.waitForTimeout(600);
+    await waitForFrames(page, 5);
     await page.keyboard.up('Space');
     await waitForFrames(page, 3);
     const after = await page.evaluate(() => window.sim.flight.worldPosition.toArray() as number[]);

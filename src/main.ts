@@ -665,40 +665,66 @@ function refreshEventsIfOutOfWindow(): void {
 
 // Готовые виды стоят первыми в колонке: человеку, открывшему сцену впервые,
 // нужен не список тел, а ответ на вопрос «куда тут смотреть».
+//
+// Открытие одного окна закрывает остальные. Все три раскрываются внутри
+// колонки: раскрытые разом они отодвигают нижние кнопки за край экрана и
+// сами теснят друг друга.
 const scenarioList = new ScenarioList(
   bodyList.column,
   SCENARIOS,
   (id) => views.showScenario(id),
-  () => eventList.setOpen(false),
+  () => {
+    eventList.setOpen(false);
+    bodyList.setOpen(false);
+  },
 );
 
-// Открытие одной панели закрывает другую: обе стоят над кнопками колонки и
-// раздвигают её, а раскрытые разом отодвинули бы нижние кнопки за край экрана.
-eventList.onOpen(() => scenarioList.setOpen(false));
+// Обратный ход задаётся после постройки: список видов создаётся следующим, и
+// в момент постройки событий его ещё нет.
+eventList.onOpen(() => {
+  scenarioList.setOpen(false);
+  bodyList.setOpen(false);
+});
+
+bodyList.onOpen(() => {
+  scenarioList.setOpen(false);
+  eventList.setOpen(false);
+});
 
 /**
- * Высота, которую занимают кнопки колонки, - для низкого экрана.
+ * Размеры колонки кнопок - для окон интерфейса.
  *
- * Там кнопки стоят рядом вдоль верхнего края, в одну строку или в две: это
- * решает ширина окна и язык подписей, и заранее этого не знает никто. Окна под
- * ними берут ровно оставшееся (правило `max-height: 480px` в index.html). На
- * обычном экране кнопки стоят колонкой, и величина там ни на что не влияет.
+ * Низкому экрану нужна высота строк кнопок: там кнопки стоят вдоль верхнего
+ * края в одну или две строки, а сколько их - решают ширина окна и язык
+ * подписей, и заранее этого не знает никто. Окна под кнопками берут ровно
+ * оставшееся (правило `max-height: 480px` в index.html). На обычном экране
+ * кнопки стоят колонкой, и величина там ни на что не влияет.
+ *
+ * Ширина колонки нужна модальным карточкам: они лежат под колонкой, и без
+ * запаса её правый край залезает под кнопки - текст справа отрезан, крестик ✕
+ * под кнопкой не нажимается. Правило `--card-shift` в index.html разводит их
+ * по областям.
+ *
+ * Обе величины пишутся в корень документа: колонка и карточки стоят в разных
+ * ветках разметки, и только корень - их общий предок.
  */
-function measureToggleRows(): void {
+function measureColumn(): void {
   const column = bodyList.column;
+  const box = column.getBoundingClientRect();
   const toggles = column.querySelectorAll(
     ':scope > .bodies-toggle, :scope > .views > .bodies-toggle, :scope > .column-row',
   );
-  const top = column.getBoundingClientRect().top;
-  let bottom = top;
+  let bottom = box.top;
   for (const toggle of toggles) bottom = Math.max(bottom, toggle.getBoundingClientRect().bottom);
-  column.style.setProperty('--toggles-height', `${Math.ceil(bottom - top)}px`);
+  const root = document.documentElement;
+  root.style.setProperty('--toggles-height', `${Math.ceil(bottom - box.top)}px`);
+  root.style.setProperty('--column-width', `${Math.ceil(box.width)}px`);
 }
 
 // Колонка меняет размер, когда открываются окна, переписываются подписи на
 // другом языке и поворачивается экран, - этого достаточно, чтобы замер не
 // отставал.
-new ResizeObserver(measureToggleRows).observe(bodyList.column);
+new ResizeObserver(measureColumn).observe(bodyList.column);
 
 if (hintElement) {
   hintElement.textContent = hintText(isTouchPrimary());
@@ -882,7 +908,16 @@ const loop = new RenderLoop((dt, elapsed, frameSeconds) => {
 
   // Экспозиция считается до всего, что от неё зависит: точки тел, звёзды и
   // линии орбит компенсируют её, чтобы небо не разгоралось при удалении.
-  // Небо и точки в измерение не входят: их яркость экспозицию компенсирует.
+  // Небо и точки в измерение не входят: их яркость экспозиции не подчиняется.
+  //
+  // Освещение поверхностей обновляется до замера, а не после: measure()
+  // перерисовывает сцену, и к этому моменту uSunPosition, uEclipseCasters и
+  // солнце на небе обязаны описывать текущий кадр. Иначе на первом же кадре
+  // после загрузки или телепорта планеты освещаются устаревшим положением
+  // Солнца - а на ночной стороне это фара яркостью в 10⁸, из-за которой
+  // экспозиция проваливается в нижний предел прямо на старте.
+  sun.update(elapsed, viewport.camera, viewport.renderer.domElement.height);
+  system.updateLighting(sun.group.position, sun.visualRadius, elapsed, viewport.camera);
   const frameLuminance = luminance.measure(dt, viewport.renderer, viewport.scene, viewport.camera, [
     milkyWay.mesh,
     starfield.points,
@@ -896,8 +931,6 @@ const loop = new RenderLoop((dt, elapsed, frameSeconds) => {
   ]);
   viewport.exposure = exposure.update(dt, distanceToSun, frameLuminance);
 
-  sun.update(elapsed, viewport.camera, viewport.renderer.domElement.height);
-  system.updateLighting(sun.group.position, sun.visualRadius, elapsed, viewport.camera);
   system.updatePoints(
     viewport.camera,
     viewport.renderer.domElement.height,
@@ -1055,6 +1088,7 @@ function debugAccess() {
     frame,
     orbit,
     quality,
+    luminance,
     tour,
     starfield,
     asteroids,
