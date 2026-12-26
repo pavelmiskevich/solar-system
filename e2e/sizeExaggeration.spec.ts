@@ -157,7 +157,7 @@ test.describe('вид вокруг тела по ссылке', () => {
 
     await opened.keyboard.press('KeyM');
     expect(await exaggerationOf(opened), 'лестница после ссылки началась заново').toBe(100);
-    await waitForParam(page, 'm', '100');
+    await waitForParam(opened, 'm', '100');
 
     expectNoErrors([...errors, ...reopened]);
     await opened.close();
