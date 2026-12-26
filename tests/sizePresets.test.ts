@@ -150,4 +150,18 @@ describe('множитель размеров', () => {
     const offsetAfter = h.camera.clone().sub(h.anchors.get('earth')!.worldPosition);
     expect(offsetAfter.length()).toBeCloseTo(offsetBefore.length() / 1000, 6);
   });
+
+  it('setValue синхронизирует шаг лестницы для следующего cycle (#252)', () => {
+    const h = harness();
+    const cameraBefore = h.camera.clone();
+
+    h.presets.setValue(100);
+    expect(h.sizes).toEqual([100]);
+    expect(h.sunSizes).toEqual([100]);
+    expect(h.camera.distanceTo(cameraBefore)).toBe(0);
+
+    h.presets.cycle();
+    expect(h.sizes.at(-1)).toBe(1000);
+    expect(h.sunSizes.at(-1)).toBe(1000);
+  });
 });

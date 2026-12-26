@@ -69,6 +69,17 @@ export class SizePresets {
   }
 
   /**
+   * Поставить множитель по значению (например, из ссылки) и синхронизировать
+   * шаг лестницы, чтобы следующее нажатие `M` шло дальше, а не с начала (#252).
+   */
+  setValue(value: number): void {
+    const index = (SIZE_PRESETS as readonly number[]).indexOf(value);
+    if (index >= 0) this.index = index;
+    this.deps.system.setSizeExaggeration(value);
+    this.deps.sun.setSizeExaggeration(value);
+  }
+
+  /**
    * Следующий множитель по кругу с отводом камеры.
    *
    * Событие ставит камеру само, а при ручной смене размеров её нужно отвести.
