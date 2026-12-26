@@ -118,8 +118,50 @@ export function equatorialBasis(
   elements: RotationElements,
   out: EquatorialBasis = { node: new Vector3(), pole: new Vector3(), third: new Vector3() },
 ): EquatorialBasis {
-  const alpha = elements.poleRa * DEG;
-  const delta = elements.poleDec * DEG;
+  return basisFrom(elements.poleRa, elements.poleDec, out);
+}
+
+/**
+ * Базис для движения спутников планеты, в координатах сцены.
+ *
+ * Таблица JPL «Planetary Satellite Mean Elements» (ssd.jpl.nasa.gov/sats/elem)
+ * относит элементы орбит крупных спутников Урана к его экватору: строки ядра
+ * URA182 помечены frame=equatorial. Опорная плоскость при этом отсчитана от
+ * правостороннего полюса - RA 77.3°, Dec +15.2°, антипода полюса МАС
+ * (257.3°, -15.2°): у внутренних спутников того же ядра в столбцах наклонной
+ * опоры стоит ровно эта пара, а Tilt - 180°. У Плутона, наоборот, опорный
+ * полюс тот же, что в таблице вращения: RA 133.0°, Dec -6.4°, он
+ * правосторонний и по правилу буравчика, и в элементах спутников.
+ *
+ * Физическая ось вращения планеты, направленная по правилу буравчика, у
+ * обратных вращателей - планет с отрицательной скоростью вращения МАС -
+ * противоположна их полюсу МАС. Поэтому для таких планет базис орбит берётся
+ * от антипода полюса: иначе спутники обращаются против собственного вращения
+ * планеты (#176, шаг B). Знак обращения при этом становится отрицательным
+ * относительно полюса МАС сам собой, без правки самих элементов.
+ *
+ * У планет с положительной скоростью базис совпадает с `equatorialBasis`.
+ */
+export function satelliteOrbitBasis(
+  elements: RotationElements,
+  out: EquatorialBasis = { node: new Vector3(), pole: new Vector3(), third: new Vector3() },
+): EquatorialBasis {
+  const retrograde = elements.rotationRate < 0;
+  return basisFrom(
+    elements.poleRa + (retrograde ? 180 : 0),
+    retrograde ? -elements.poleDec : elements.poleDec,
+    out,
+  );
+}
+
+/** Базис экваториальной системы от полюса с экваториальными координатами (alpha, delta). */
+function basisFrom(
+  alphaDeg: number,
+  deltaDeg: number,
+  out: EquatorialBasis,
+): EquatorialBasis {
+  const alpha = alphaDeg * DEG;
+  const delta = deltaDeg * DEG;
 
   poleEquatorial.set(
     Math.cos(delta) * Math.cos(alpha),
