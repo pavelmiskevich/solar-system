@@ -6,7 +6,7 @@ import type { BodyDefinition, RotationElements } from '../data/bodies';
 import type { EclipticVector } from './kepler';
 import { positionAt } from './kepler';
 import { moonPositionAt } from './moon';
-import { equatorialBasis, type EquatorialBasis } from './rotation';
+import { satelliteOrbitBasis, type EquatorialBasis } from './rotation';
 import { orbitNormalInHost, satellitePosition } from './satellite';
 
 /**
@@ -150,7 +150,7 @@ const hostBases = new Map<string, EquatorialBasis>();
 function hostBasis(id: string): EquatorialBasis {
   let basis = hostBases.get(id);
   if (!basis) {
-    basis = equatorialBasis(bodyById(id)!.rotation);
+    basis = satelliteOrbitBasis(bodyById(id)!.rotation);
     hostBases.set(id, basis);
   }
   return basis;
