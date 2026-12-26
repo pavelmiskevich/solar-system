@@ -78,4 +78,43 @@ test.describe('наведение', () => {
     // Подсвечено всегда не больше одного тела: иначе непонятно, куда полетим.
     expect(await page.locator('.label.highlight').count()).toBe(1);
   });
+
+  test('на близком расстоянии край диска Земли подсвечивается и ловит щелчок (#256)', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await openScene(page);
+    await page.evaluate(() => {
+      const sim = window.sim;
+      sim.clock.paused = true;
+      const earth = sim.system.find('earth');
+      const pos = earth.worldPosition;
+      sim.lookAt([pos.x, pos.y, pos.z + earth.visualRadius * 1.5], [pos.x, pos.y, pos.z]);
+    });
+    await waitForFrames(page, 3);
+
+    // Контрольная точка внутри прежнего круга и спорная точка у края диска (500 px
+    // от центра при 1.5 радиуса) обе лежат на видимой Земле.
+    for (const point of [
+      { x: 200, y: 300 },
+      { x: 140, y: 300 },
+    ]) {
+      await page.mouse.move(point.x, point.y);
+      await waitForFrames(page, 2);
+      expect(
+        await page.evaluate(() => window.sim.labels.highlightedId),
+        `точка (${point.x}, ${point.y}) должна попадать в Землю`,
+      ).toBe('earth');
+    }
+
+    // Точка за касательным силуэтом остаётся пустым небом.
+    await page.mouse.move(110, 300);
+    await waitForFrames(page, 2);
+    expect(await page.evaluate(() => window.sim.labels.highlightedId)).toBeNull();
+
+    // Щелчок по спорной точке (140, 300) начинает перелёт к Земле, а не захватывает мышь.
+    await page.mouse.click(140, 300);
+    await waitForFrames(page, 2);
+    expect(await page.evaluate(() => window.sim.travel.targetId)).toBe('earth');
+  });
 });
