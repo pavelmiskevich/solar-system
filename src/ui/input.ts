@@ -106,6 +106,16 @@ export interface SceneInputOptions {
   hint?: HTMLElement | null;
   /** Закрыть плашку поздравления - надпись на небе при этом остаётся. */
   closeGreeting: () => void;
+  /** Открыта ли плашка поздравления: Esc закрывает её, как и закрытый крестик. */
+  greetingOpen(): boolean;
+  /**
+   * Снять подсветку выбора во всех списках - теле, готовых видах и событиях.
+   *
+   * Вызов наружу, а не `bodyList.setActive(null)` здесь: прерванный перелёт вёл
+   * не только к телу, тот же курс держат и подсвеченный вид, и событие, а какой
+   * из трёх списков подсвечен - знает только сцена (#296).
+   */
+  clearSelection(): void;
 }
 
 export function bindSceneInput(options: SceneInputOptions): void {
@@ -133,20 +143,25 @@ function bindKeyboard(options: SceneInputOptions): void {
         ? event.target
         : null;
 
-    if (TAKEOVER_KEYS.has(event.code)) {
+    // Esc, закрывающий открытый диалог, обязан оставить сцену в том же
+    // состоянии, что и кнопка закрытия этого диалога: кнопка не снимает
+    // орбитальный режим, не прерывает перелёт и не обрывает экскурсию. Иначе
+    // одна и та же справка, закрытая клавишей и кнопкой, давала бы два разных
+    // состояния (#231), а открытая во время перелёта плашка поздравления - ещё
+    // и третий (#296).
+    const closesDialog =
+      event.code === 'Escape' &&
+      (help.isOpen || support.isOpen || options.greetingOpen());
+
+    if (TAKEOVER_KEYS.has(event.code) && !closesDialog) {
       if (tour.isActive) tour.cancel();
       if (travel.isActive) {
         travel.cancel();
-        bodyList.setActive(null);
+        options.clearSelection();
       }
       // Тронул рули - вышел из орбитального режима. Иначе камера сопротивлялась
       // бы движению: каждый кадр она возвращалась бы на свою окружность.
-      // Кроме одного случая: Esc, закрывающий открытый диалог, обязан оставить
-      // камеру в том же режиме, что и кнопка закрытия этого диалога, - а кнопка
-      // орбитальный режим не снимает. Иначе одна и та же справка, закрытая
-      // клавишей и кнопкой, давала бы разные режимы камеры (#231).
-      const closesDialog = event.code === 'Escape' && (help.isOpen || support.isOpen);
-      if (!closesDialog) orbit.release();
+      orbit.release();
     }
 
     // Удержание переключателя - одно нажатие, а не дребезг с частотой
@@ -194,7 +209,9 @@ function bindKeyboard(options: SceneInputOptions): void {
         options.closeGreeting();
         help.setOpen(false);
         support.setOpen(false);
-        if (tour.isActive) tour.cancel();
+        // Экскурсию клавиша обрывает только сама: закрытая справка или плашка
+        // поздравления поверх неё - не повод её бросать (#296).
+        if (!closesDialog && tour.isActive) tour.cancel();
         if (leaveField && document.activeElement === leaveField) leaveField.blur();
         break;
       case 'KeyP':
@@ -258,11 +275,15 @@ const DRAG_THRESHOLD_PX = 4;
 const SWIPE_THRESHOLD_PX = 48;
 
 function bindPointer(options: SceneInputOptions): void {
-  const { canvas, camera, flight, travel, tour, bodyList, labels, targets, travelTo, hint, orbit } =
-    options;
+  const { canvas, camera, flight, travel, tour, labels, targets, travelTo, hint, orbit } = options;
 
   // Подсказка по управлению уходит, как только пользователь взял мышь.
-  canvas.addEventListener('click', () => hint?.classList.add('hidden'), { once: true });
+  //
+  // Не `once`: подсказка возвращается, когда закрывается плашка поздравления -
+  // она стояла на её месте только на время поздравления. Одноразовый слушатель
+  // сгорал от первого же щелчка, и подсказка, данная снова, оставалась на
+  // экране навсегда - гасить её было уже некому (#296).
+  canvas.addEventListener('click', () => hint?.classList.add('hidden'));
 
   /*
    * Протаскивание вращает тело перед камерой.
@@ -513,7 +534,7 @@ function bindPointer(options: SceneInputOptions): void {
 
     if (travel.isActive) {
       travel.cancel();
-      bodyList.setActive(null);
+      options.clearSelection();
       return;
     }
 

@@ -346,7 +346,28 @@ function flyTo(id: string): void {
   travel.start(target, flight.worldPosition, sun.worldPosition);
   bodyList.setActive(id);
   scenarioList.setActive(null);
+  // Перелёт к телу кончает и путь к событию: подсвеченная строка события
+  // обещала бы вид, к которому камера уже не летит (#296).
+  eventList.setActive(null);
+  // Поздравление уходит вместе с выбором цели: это зритель взял управление, как
+  // в случае экскурсии и готовых видов. Убираем до подсказки - закрытая плашка
+  // возвращает её на экран, и гасить надо уже возвращённую (#296).
+  dismissGreeting();
   hintElement?.classList.add('hidden');
+}
+
+/**
+ * Погасить подсветку выбора во всех списках.
+ *
+ * Прерванный перелёт вёл не только к телу: тот же курс держат готовый вид или
+ * событие, и какой из трёх списков подсвечен - знает только сцена. Гасить один
+ * список, оставив другой, - значит показывать выбор, к которому камера уже не
+ * летит (#296).
+ */
+function clearSelection(): void {
+  bodyList.setActive(null);
+  scenarioList.setActive(null);
+  eventList.setActive(null);
 }
 
 function frameTargetName(): string | null {
@@ -1083,6 +1104,8 @@ bindSceneInput({
   events: eventList,
   hint: hintElement,
   closeGreeting: () => greetingCard?.close(),
+  greetingOpen: () => greetingCard !== null,
+  clearSelection,
 });
 
 // Отладочный доступ из консоли: позволяет ставить камеру и время программно,
