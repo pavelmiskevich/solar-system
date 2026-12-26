@@ -376,3 +376,41 @@ test.describe('кнопки и карточки для диктора', () => {
     expectNoErrors(errors);
   });
 });
+
+/**
+ * Удержанная Esc при открытой справке (#253).
+ *
+ * Браузер помечает удержанную клавишу флагом повтора, а обработчик проверял
+ * этот флаг после блока «взял рули». Удержание Esc выходило двумя руками:
+ * первое нажатие закрыло справку и оставило орбитальный режим, а на автоповторе
+ * диалог уже закрыт - и тот же жест снимал орбиту, колесо переставало
+ * приближать тело. Ссылка заводит орбитальный режим вокруг Земли - ровно та
+ * сцена, где это ловили в ишью.
+ */
+test.describe('удержание Esc', () => {
+  test('при закрытии справки оставляет орбитальный режим, новое нажатие снимает', async ({
+    page,
+  }) => {
+    const errors = await openScene(page, {
+      url: '/?b=earth&r=3&az=0&el=0&p=1',
+      keepHelp: true,
+    });
+    expect(await page.evaluate(() => window.sim.orbit.isActive)).toBe(true);
+
+    // Удержанная клавиша: второй down - автоповтор без промежуточного up.
+    await page.keyboard.down('Escape');
+    await page.keyboard.down('Escape');
+    await page.keyboard.up('Escape');
+    await waitForFrames(page, 2);
+
+    await expect(page.locator('#help')).toHaveClass(/closed/);
+    expect(await page.evaluate(() => window.sim.orbit.isActive)).toBe(true);
+
+    // Новое отдельное нажатие после отпускания снимает орбитальный режим.
+    await page.keyboard.press('Escape');
+    await waitForFrames(page, 2);
+    expect(await page.evaluate(() => window.sim.orbit.isActive)).toBe(false);
+
+    expectNoErrors(errors);
+  });
+});
