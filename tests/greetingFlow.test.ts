@@ -175,4 +175,29 @@ describe('поздравление', () => {
     expect(h.cards).toHaveLength(0);
     expect(h.hintTokens).toHaveLength(0);
   });
+
+  it('closeCard закрывает плашку, но оставляет надпись на небе', () => {
+    const h = harness();
+    h.flow.open('primer', { view: true, timeScale: true });
+
+    h.flow.closeCard();
+
+    // Так же ведёт себя кнопка `×`: плашка уходит, подсказка возвращается,
+    // а надпись остаётся - Escape из справки или поддержки не должен стирать
+    // слово, которое зритель ещё не просил убрать.
+    expect(h.cards[0]!.closed).toBe(true);
+    expect(h.flow.active).toBeNull();
+    expect(h.hintTokens).toEqual(['+hidden', '-hidden']);
+    expect(h.inscriptionClears).toBe(0);
+  });
+
+  it('closeCard без открытой плашки ничего не делает', () => {
+    const h = harness();
+
+    h.flow.closeCard();
+
+    expect(h.cards).toHaveLength(0);
+    expect(h.hintTokens).toHaveLength(0);
+    expect(h.inscriptionClears).toBe(0);
+  });
 });

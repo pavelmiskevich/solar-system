@@ -976,7 +976,9 @@ bindSceneInput({
   scenarios: scenarioList,
   events: eventList,
   hint: hintElement,
-  closeGreeting: () => greetingFlow.dismiss(),
+  // Escape закрывает только плашку: надпись стирают экскурсия и готовые виды
+  // (`dismiss`), а не всякий, кто отпустил справку или поддержку.
+  closeGreeting: () => greetingFlow.closeCard(),
   greetingOpen: () => greetingFlow.card !== null,
   clearSelection,
 });
