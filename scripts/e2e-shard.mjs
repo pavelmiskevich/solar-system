@@ -158,6 +158,15 @@ export function fileFilters(shardFiles, allFiles, rootDir, cwd) {
   });
 }
 
+/**
+ * Секунды оценки — в «минуты:секунды» для лога раскладки. Округляем всю оценку
+ * до деления: округление остатка печатало «0:60» на 59,6 с и «1:60» на 119,6 с.
+ */
+export function formatSeconds(s) {
+  const total = Math.round(s);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
 function main() {
   const [index, total] = process.argv.slice(2).map(Number);
   if (!Number.isInteger(index) || !Number.isInteger(total) || index < 1 || index > total) {
@@ -169,10 +178,9 @@ function main() {
   const shards = planShards(files, durations, total);
   checkPlan(shards, names);
 
-  const minutes = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
   shards.forEach((shard, i) => {
     const mark = i + 1 === index ? '>' : ' ';
-    console.error(`${mark} доля ${i + 1}/${total}, около ${minutes(shard.seconds)}: ${shard.files.join(' ')}`);
+    console.error(`${mark} доля ${i + 1}/${total}, около ${formatSeconds(shard.seconds)}: ${shard.files.join(' ')}`);
   });
   for (const name of names) {
     if (durations[name] === undefined) console.error(`  ${name} нет в ${DURATIONS_FILE}, вес оценён по числу проверок`);

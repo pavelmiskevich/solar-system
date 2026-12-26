@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import {
+  frameLight,
   openScene,
   pauseAt,
   waitForArrival,
@@ -73,6 +74,130 @@ test.describe('рендеринг', () => {
     expect(back).toBeLessThan(night / 10);
   });
 
+  test('замер яркости при открытии «Пепельного света» идёт по свежему освещению кадра', async ({
+    page,
+  }) => {
+    test.setTimeout(300_000);
+
+    /*
+     * Первый замер гарантированно приходит на кадре 1, и к моменту, когда
+     * страница открыта, поймать его post factum нельзя, - пробник ставится до
+     * перехода. Внутри measure() сравниваются uSunPosition в материале Земли
+     * и текущее сценическое положение Солнца: если освещение поверхностей
+     * обновляется до замера, это одни и те же числа. Если после - замер идёт
+     * по Солнцу прошлого кадра, а на первом кадре это (0, 0, 0), то есть
+     * собственное положение камеры: «фара» яркостью в 10⁸, которая на ночной
+     * стороне освещает то, что нечем освещать, и роняет экспозицию в нижний
+     * предел. Заодно проба хранит первые числовые яркости и минимум экспозиции.
+     */
+    await page.addInitScript(() => {
+      const probe: any = {
+        measures: [] as Array<{ u: number[]; g: number[] }>,
+        values: [] as number[],
+        minExposure: Infinity,
+      };
+      (window as unknown as Record<string, unknown>).__probe285 = probe;
+      let wrapped = false;
+      const realRaf = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (callback: FrameRequestCallback) =>
+        realRaf((time) => {
+          const sim = window.sim;
+          if (sim && sim.luminance && !wrapped) {
+            wrapped = true;
+            const original = sim.luminance.measure.bind(sim.luminance);
+            sim.luminance.measure = (...args: any[]) => {
+              if (probe.measures.length < 3) {
+                const sun = sim.sun.group.position;
+                const u = sim.system.find('earth').mesh.material.uniforms.uSunPosition.value;
+                probe.measures.push({
+                  u: [u.x, u.y, u.z],
+                  g: [sun.x, sun.y, sun.z],
+                });
+              }
+              const value = original(...args);
+              if (typeof value === 'number' && probe.values.length < 12) probe.values.push(value);
+              return value;
+            };
+          }
+          if (sim) {
+            const exposure = sim.exposure.value as number;
+            if (exposure < probe.minExposure) probe.minExposure = exposure;
+          }
+          callback(time);
+        });
+    });
+
+    // Ровно ссылка из разбора бага: тёмная сторона Луны во весь кадр,
+    // пепельный свет порядка 10⁻⁵.
+    await openScene(page, { url: '/?d=2026-09-09T12:00:00Z&b=moon&r=3&az=48.1&el=-1' });
+    await page.waitForTimeout(4000);
+
+    const probe = await page.evaluate(
+      () => (window as unknown as Record<string, any>).__probe285,
+    );
+
+    expect(
+      probe.measures.length,
+      'measure() не перехвачен: window.sim не отдаёт замерщик яркости',
+    ).toBeGreaterThan(0);
+
+    // В момент замера материал обязан видеть текущее сценическое положение
+    // Солнца: правка копирует ровно этот вектор, так что расхождение - ноль
+    // километра. Без правки на первом кадре там (0, 0, 0) против ~1,5·10⁸ км.
+    for (const m of probe.measures) {
+      const drift = Math.hypot(m.u[0]! - m.g[0]!, m.u[1]! - m.g[1]!, m.u[2]! - m.g[2]!);
+      expect(
+        drift,
+        `замер яркости шёл по устаревшему uSunPosition: (${m.u.join(', ')}) против (${m.g.join(', ')})`,
+      ).toBeLessThan(1);
+    }
+
+    expect(probe.values.length, 'ни одного числового замера яркости не пришло').toBeGreaterThan(0);
+    // Пепельный свет - порядка 10⁻⁵, фара на (0, 0, 0) дала бы 10⁸: между
+    // нормой и багом тринадцать порядков, порог в 10³ не поймает норму.
+    expect(
+      Math.max(...probe.values),
+      'первые замеры схватили фару на устаревшем uSunPosition',
+    ).toBeLessThan(1e3);
+    expect(
+      probe.minExposure,
+      'экспозиция провалилась в нижний предел MIN_CORRECTION = 1/6',
+    ).toBeGreaterThan(0.5);
+  });
+
+  test('экспозиция не залипает после ухода из тёмного крупного плана в пустое небо', async ({
+    page,
+  }) => {
+    test.setTimeout(300_000);
+
+    await openScene(page);
+    await pauseAt(page, '2026-08-14T12:00:00Z');
+
+    // Тот же «пепельный свет», что в готовом виде: тёмная сторона Луны во
+    // весь кадр, зрачок раскрыт до предела.
+    await page.evaluate(() => window.sim.goTo('moon', 3.2, 170));
+    const night = await waitForStableExposure(page);
+    expect(night).toBeGreaterThan(50);
+
+    // Отвернуться от Луны в пустое небо. Не sim.lookAt() - тот обнуляет
+    // экспозицию, - а переставить камеру напрямую: проверяем именно судьбу
+    // поправки, накопленной на крупном плане.
+    await page.evaluate(() => {
+      const sim = window.sim;
+      const p = sim.flight.worldPosition;
+      const moon = sim.system.find('moon').worldPosition;
+      sim.flight.placeLookingAt(p.clone(), p.clone().add(p.clone().sub(moon)));
+    });
+
+    // Прежний пустой кадр приходил как «не мерили», и поправка оставалась
+    // при наблюдателе навечно: замер залипал на тех же сотнях, что и в
+    // крупном плане. Теперь экспозиция возвращается к базовой для одной
+    // астрономической единицы - около единицы.
+    const empty = await waitForStableExposure(page, 120_000);
+    expect(empty, 'экспозиция залипла на поправке тёмного крупного плана').toBeLessThan(3);
+    expect(empty).toBeGreaterThan(0.3);
+  });
+
   test('у Сатурна и Урана есть кольца, у Земли нет', async ({ page }) => {
     await openScene(page);
 
@@ -127,7 +252,10 @@ test.describe('рендеринг', () => {
       );
     });
 
-    await page.waitForTimeout(3000);
+    // Экспозиция подтягивается полторы секунды, и без этой паузы яркость
+    // мерилась бы на полпути. Ждём стабильность по кадрам, а не настенную
+    // паузу: на подвешенном растере секундомер соврёт (#305).
+    await waitForStableExposure(page);
     await waitForFrames(page, 3);
 
     const shot = (await page.screenshot()).toString('base64');
@@ -320,19 +448,18 @@ test.describe('рендеринг', () => {
     await openScene(page);
     await page.evaluate(() => window.sim.travelTo('jupiter'));
     await waitForArrival(page, 'jupiter');
+    await waitForStableExposure(page);
     await waitForFrames(page, 3);
 
-    // Замер яркости кадра делает сама сцена - тем же буфером, которым живёт
-    // экспозиция. Ноль означал бы, что в кадре пусто.
-    const luminance = await page.evaluate(() => {
-      const sim = window.sim;
-      return sim.exposure.value;
-    });
-    expect(luminance).toBeGreaterThan(0);
+    // Меряется пиксельная яркость кадра, а не экспозиция: та всегда положительна
+    // и на пустом холсте (у Юпитера она доезжает до 900), а снимок канваса
+    // весит больше пяти килобайт и будучи полностью чёрным - пустой PNG
+    // 900x600 занимает около тринадцати. О том, что в кадре есть что видеть,
+    // говорит только свет в пикселях.
+    const light = await frameLight(page);
+    expect(light.median, 'в кадре пусто: сцена не нарисована').toBeGreaterThan(20);
 
     const shot = await page.locator('#viewport canvas').screenshot();
-    expect(shot.byteLength).toBeGreaterThan(5000);
-
     await test.info().attach('юпитер.png', { body: shot, contentType: 'image/png' });
   });
 

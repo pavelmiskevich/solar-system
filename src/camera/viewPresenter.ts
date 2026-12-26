@@ -4,7 +4,7 @@ import { language } from '../i18n';
 import type { EventRow } from '../data/events';
 import { greetingAddressJd } from '../data/greetings';
 import { scenarioById } from '../data/scenarios';
-import type { BodyView, SceneState } from '../core/sceneState';
+import type { BodyView, FreeView, SceneState } from '../core/sceneState';
 import type { SimClock } from '../core/clock';
 import { DEG } from '../core/units';
 import type { AimLock } from './aimLock';
@@ -62,6 +62,15 @@ export interface ViewDependencies {
   findTarget(id: string): TravelTarget | undefined;
   /** Вернуть телам настоящие размеры перед постановкой камеры по эфемеридам. */
   resetBodySizes(): void;
+  /**
+   * Переставить тела на данные сутки, не дожидаясь кадра.
+   *
+   * Нужен наблюдателю на планете: его точка считается по эфемеридам даты вида,
+   * а привязка отсчитывает переезд от того места, где тело стоит сейчас. Начать
+   * её от прежней даты значило бы добавить камере весь переезд между ними -
+   * сотни миллионов километров за кадр.
+   */
+  placeBodies(jd: number): void;
   /**
    * Отменить экскурсию: вид выбрал зритель, и она на этом кончается. Вызывается
    * до перелёта, иначе её отмена сняла бы тот перелёт, что заказан сейчас.
@@ -127,12 +136,18 @@ export class ViewPresenter {
     }
 
     this.euler.setFromQuaternion(flight.quaternion, 'YXZ');
-    state.view = {
+    const free: FreeView = {
       kind: 'free',
       position: [flight.worldPosition.x, flight.worldPosition.y, flight.worldPosition.z],
       yaw: this.euler.y / DEG,
       pitch: this.euler.x / DEG,
     };
+    // Привязка без орбитального режима - это наблюдатель на планете: тело
+    // возит камеру под ним, а смотрит она в небо. Записать такой вид телом
+    // значило бы вернуть взгляд к планете, поэтому в адрес идёт свободный вид -
+    // но с хозяином, иначе ссылка отпустит камеру ровно там, где её ставили.
+    if (held && !travel.isActive) free.host = held.id;
+    state.view = free;
 
     return state;
   }
@@ -186,6 +201,21 @@ export class ViewPresenter {
       .add(this.position);
 
     flight.placeLookingAt(this.position, this.offset);
+
+    // Наблюдатель на планете стоит на ней, даже когда она уходит по орбите, -
+    // система отсчёта остаётся у её хозяина. Орбитальный режим при этом гаснет:
+    // он разворачивает взгляд на центр планеты, а наблюдатель смотрит вверх,
+    // на Солнце. Хозяина нет - вид свободен целиком, как парад планет.
+    const host = view.host ? this.deps.findTarget(view.host) : undefined;
+    if (host) {
+      // Тела переедут на новую дату только со следующим кадром, а точка этого
+      // вида посчитана по эфемеридам именно этой даты: привязка, начатая от
+      // прежнего положения планеты, добавила бы камере весь переезд между датами.
+      if (state.jd !== undefined) this.deps.placeBodies(state.jd);
+      frame.lockTo(host);
+    } else frame.release();
+    orbit.release();
+
     this.deps.resetExposure(flight.worldPosition.length());
   }
 
@@ -252,6 +282,8 @@ export class ViewPresenter {
     clock.paused = state.paused ?? false;
 
     travel.cancel();
+    // Привязка снимается, но `apply` вернёт её, если у вида есть планета-хозяин:
+    // наблюдатель под тенью спутника обязан остаться под этой тенью.
     frame.release();
     orbit.release();
     aim.release();
@@ -283,7 +315,10 @@ export class ViewPresenter {
     aim.release();
     travel.start(target, flight.worldPosition, this.deps.sunPosition, {
       direction: directionFromAngles(state.view.azimuth, state.view.elevation, this.offset),
-      distance: state.view.radii * Math.max(target.radius, 1e-6),
+      // В радиусах, а не в километрах: перелёт пересчитает дистанцию против
+      // текущего радиуса каждый кадр, и смена масштаба в середине полёта
+      // не уведёт камеру под поверхность (#251).
+      distanceInRadii: state.view.radii,
     });
 
     this.deps.selection.setBody(target.id);

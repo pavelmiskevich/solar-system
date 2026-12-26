@@ -45,6 +45,23 @@ import {
 const FADE_START_PIXELS = 1.5;
 const FADE_END_PIXELS = 5;
 
+/**
+ * Гашение вблизи новолуния.
+ *
+ * Фотометрия не даёт телу погаснуть совсем: нижний предел фазы держит серп
+ * на фоне неба точкой, а не нулём. Но тело между наблюдателем и Солнцем
+ * показывает ночную сторону, и тот же предел оборачивается фарой: Ио с
+ * Юпитера - минус седьмая величина, яркость выше порога свечения. Отражать
+ * там нечего, и светящаяся точка поверх тёмного силуэта - неправда кадра.
+ *
+ * Гашение кончается ровно там, где начинается предел фотометрии, - на
+ * 0,015: ниже серпа в полтора процента освещённого диска, что с Земли
+ * означает тело в трёх градусах от Солнца, в слепящем glare. Выше - прежнее
+ * освещение, без разрыва.
+ */
+const PHASE_NEW_FADE_START = 0.002;
+const PHASE_NEW_FADE_END = 0.015;
+
 /** Общая геометрия на все тела: билборд единичного полуразмера. */
 const SHARED_GEOMETRY = new PlaneGeometry(2, 2);
 
@@ -97,6 +114,8 @@ export class BodyPoint {
    * @param bodyRadiusKm видимый радиус тела
    * @param distanceToSunKm расстояние тела от Солнца
    * @param sunRenderPosition позиция Солнца в координатах сцены
+   * @param viewportHeightPx высота кадра в CSS-пикселях (не буфера) - шкала
+   *        общая со звёздами, чей размер задан в CSS (#292)
    * @param exposure текущая экспозиция - небо не должно разгораться вместе с ней
    */
   update(
@@ -129,6 +148,13 @@ export class BodyPoint {
     toCameraDirection.copy(bodyRenderPosition).negate().normalize();
     toSunDirection.subVectors(sunRenderPosition, bodyRenderPosition).normalize();
     const phase = (1 + toCameraDirection.dot(toSunDirection)) / 2;
+
+    // Новолуние: ночная сторона обращена к камере, отражать нечего.
+    const phaseFade = smoothstep(PHASE_NEW_FADE_START, PHASE_NEW_FADE_END, phase);
+    if (phaseFade <= 0.002) {
+      this.mesh.visible = false;
+      return;
+    }
 
     const magnitude = apparentMagnitude(
       this.absoluteMag,
@@ -172,7 +198,8 @@ export class BodyPoint {
     this.mesh.scale.setScalar(pixelRadius * radiansPerPixel * billboardDistance);
 
     this.mesh.material.uniforms.uBrightness!.value =
-      (SKY_POINT_INTENSITY * magnitudeToBrightness(magnitude) * opacity) / Math.max(exposure, 1e-4);
+      (SKY_POINT_INTENSITY * magnitudeToBrightness(magnitude) * opacity * phaseFade) /
+      Math.max(exposure, 1e-4);
   }
 }
 

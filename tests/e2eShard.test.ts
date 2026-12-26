@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkPlan, fileFilters, planShards } from '../scripts/e2e-shard.mjs';
+import { checkPlan, fileFilters, formatSeconds, planShards } from '../scripts/e2e-shard.mjs';
 
 const files = [
   { file: 'interface.spec.ts', tests: 25 },
@@ -69,6 +69,17 @@ describe('раскладка сквозных тестов по долям', () 
     expect(() => fileFilters(['scene.spec.ts'], ['scene.spec.ts', 'old/e2e/scene.spec.ts'], root, cwd)).toThrow(
       /не только со своим/,
     );
+  });
+});
+
+describe('форматирование времени доли', () => {
+  it('59.6 с — это 1:00, а не 0:60', () => {
+    // Окрулять надо всю оценку, а не секунды остатка: иначе 59.6 даёт «0:60»,
+    // а 119.6 — «1:60», чего на часах не бывает.
+    expect(formatSeconds(59.6)).toBe('1:00');
+    expect(formatSeconds(119.6)).toBe('2:00');
+    expect(formatSeconds(0)).toBe('0:00');
+    expect(formatSeconds(754.2)).toBe('12:34');
   });
 });
 

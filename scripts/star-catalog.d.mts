@@ -16,3 +16,18 @@ export interface Catalog {
 }
 
 export function buildCatalog(csv: string, options: { source: string; minStars?: number }): Catalog;
+
+/** Звезда после разбора: только то, что попадает в упаковку и в подписи. */
+export interface ParsedStar {
+  ra: number;
+  dec: number;
+  mag: number;
+  ci: number;
+  proper: string;
+  bayer: string;
+  con: string;
+  rarad: number;
+  decrad: number;
+}
+
+export function parseStars(csv: string, options?: { minStars?: number }): ParsedStar[];

@@ -22,7 +22,7 @@ import {
   type BodyDefinition,
 } from '../data/bodies';
 import { APPEARANCE, type Appearance } from '../data/appearance';
-import { AU, DEG } from '../core/units';
+import { AU, DEG, SUN_RADIUS } from '../core/units';
 import {
   illuminatedFraction,
   reflectedIrradianceFraction,
@@ -98,6 +98,15 @@ const scratchQuaternion = new Quaternion();
 const SUN_WORLD_POSITION = new Vector3(0, 0, 0);
 
 /**
+ * Сфера тел - одна на все тела и на все пересоздания системы.
+ *
+ * Размер и сплюснутость задаются масштабом группы, геометрии остаётся только
+ * форма: копия 128×64 на каждое из двух десятков тел означала бы десятки
+ * мегабайт буферов, в которых лежит ровно одно и то же.
+ */
+const BODY_GEOMETRY = new SphereGeometry(1, 128, 64);
+
+/**
  * Эклиптические координаты → координаты сцены.
  *
  * Эклиптическая система правая, ось z смотрит на северный полюс эклиптики.
@@ -134,10 +143,12 @@ export class SolarSystem {
   }
 
   private createBody(definition: BodyDefinition): Body {
-    // Единичная сфера: реальный радиус и сжатие задаются масштабом группы,
-    // поэтому смена множителя размера не требует пересборки геометрии.
-    // Сегментов много: на подлёте вплотную силуэт не должен выдавать многогранник.
-    const geometry = new SphereGeometry(1, 128, 64);
+    // Единичная сфера - одна на все тела: реальный радиус и сжатие задаются
+    // масштабом группы, поэтому смена множителя размера не требует пересборки
+    // геометрии, и копия на каждое тело была бы десятками мегабайт буферов
+    // ни ради чего. Сегментов много: на подлёте вплотную силуэт не должен
+    // выдавать многогранник.
+    const geometry = BODY_GEOMETRY;
     const appearance = APPEARANCE[definition.id]!;
     const casters = eclipseCasters(definition.id);
     const material = createPlanetMaterial({
@@ -170,6 +181,7 @@ export class SolarSystem {
     if (appearance.scattering) {
       atmosphere = new Atmosphere({
         radius: definition.radius,
+        polarRadius: definition.polarRadius,
         scattering: appearance.scattering,
         eclipseCasters: casters.length,
       });
@@ -202,6 +214,9 @@ export class SolarSystem {
   /**
    * Обновить точки-билборды. Вызывается после переноса сцены в координаты
    * относительно камеры, потому что работает с позициями на экране.
+   *
+   * @param viewportHeightPx высота кадра в CSS-пикселях, не буфера: шкала
+   *        точек общая со звёздами, чей размер привязан к CSS (#292)
    */
   updatePoints(
     camera: PerspectiveCamera,
@@ -228,22 +243,13 @@ export class SolarSystem {
    * @param sunRenderPosition положение Солнца в координатах сцены
    * @param elapsed время от запуска, с - им живут облака и вихри
    */
-  /**
-   * @param sunRadius видимый радиус Солнца, км - по нему считается, какую долю
-   *        его диска закрывает сосед: полутень, полная фаза или кольцо
-   */
-  updateLighting(
-    sunRenderPosition: Vector3,
-    sunRadius: number,
-    elapsed: number,
-    camera: PerspectiveCamera,
-  ): void {
+  updateLighting(sunRenderPosition: Vector3, elapsed: number, camera: PerspectiveCamera): void {
     for (const body of this.bodies) {
       const uniforms = body.mesh.material.uniforms;
       (uniforms.uSunPosition!.value as Vector3).copy(sunRenderPosition);
       uniforms.uTime!.value = elapsed;
 
-      this.updateEclipseCasters(body, sunRadius);
+      this.updateEclipseCasters(body);
 
       if (body.rings) {
         // Тень колец и сами кольца считаются в системе координат тела:
@@ -275,7 +281,6 @@ export class SolarSystem {
         camera,
         this.sizeExaggeration,
         (uniforms.uEclipseCasters?.value as Vector4[] | undefined) ?? [],
-        sunRadius,
       );
     }
 
@@ -296,12 +301,18 @@ export class SolarSystem {
    * Позиции берутся из сцены каждый кадр, а не из данных: тень обязана идти
    * ровно за тем телом, которое нарисовано, - иначе она поедет относительно
    * него на любом раздувании размеров или сдвиге начала координат.
+   *
+   * Радиус же Солнца уходит настоящий, а не видимый: угловой размер Солнца
+   * на небе от ползунка размеров не зависит. Соседи раздуваются вместе со
+   * своими орбитами и остаются согласованными с планетой, а Солнце стоит на
+   * настоящем расстоянии - раздутый его радиус при ×10 раздувал и его диск,
+   * и тень соседа таяла в k² раз.
    */
-  private updateEclipseCasters(body: Body, sunRadius: number): void {
+  private updateEclipseCasters(body: Body): void {
     if (body.eclipseCasters.length === 0) return;
 
     const uniforms = body.mesh.material.uniforms;
-    uniforms.uSunRadius!.value = sunRadius;
+    uniforms.uSunRadius!.value = SUN_RADIUS;
     const slots = uniforms.uEclipseCasters!.value as Vector4[];
     const air = uniforms.uEclipseAir!.value as number[];
 

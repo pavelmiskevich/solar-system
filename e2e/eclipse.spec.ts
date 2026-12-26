@@ -1,6 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 
-import { expectNoErrors, frameLight, openScene, waitForFrames } from './helpers';
+import {
+  expectNoErrors,
+  frameLight,
+  openScene,
+  waitForFrames,
+  waitForStableExposure,
+} from './helpers';
 
 /**
  * Затмения.
@@ -100,8 +106,9 @@ async function lookDown(
   );
 
   // Экспозиция подтягивается полторы секунды, и без этой паузы яркость кадра
-  // мерилась бы на полпути к своему значению.
-  await page.waitForTimeout(2500);
+  // мерилась бы на полпути к своему значению. Ждём стабильность по кадрам, а
+  // не настенную паузу: на подвешенном растере секундомер соврёт (#305).
+  await waitForStableExposure(page);
   await waitForFrames(page, 3);
 }
 
@@ -190,6 +197,93 @@ test.describe('затмения', () => {
     // Юпитер вшестеро дальше от Солнца, чем Земля, и Солнце для него вшестеро
     // меньше: Ио закрывает его с запасом, полутени почти нет - пятно резкое
     // и чёрное посреди освещённых облаков.
+    expect(transit.median, 'облака вокруг пятна освещены').toBeGreaterThan(60);
+    expect(transit.min).toBeLessThan(transit.median * 0.3);
+
+    expectNoErrors(errors);
+  });
+});
+
+/**
+ * Те же затмения под множителем размеров ×10 (клавиша M).
+ *
+ * Раздувание не имеет права трогать тень: орбиты и радиусы растут вместе,
+ * угловая геометрия внутри планетной системы остаётся настоящей, а Солнце
+ * на небе остаётся настоящим - его угловой размер от ползунка не зависит.
+ * Долгое время это было не так: в шейдер уходил раздутый радиус Солнца,
+ * и при ×10 тени на поверхностях просто исчезали.
+ */
+test.describe('затмения при ×10', () => {
+  /** Один шаг M: множители идут кругом от единицы, значит теперь ×10. */
+  async function growTenTimes(page: Page): Promise<void> {
+    await page.keyboard.press('KeyM');
+    await waitForFrames(page, 3);
+  }
+
+  test('при ×10 тень Луны падает на Землю так же, как в настоящем масштабе', async ({
+    page,
+  }) => {
+    const errors = await openScene(page);
+    await growTenTimes(page);
+
+    const umbra = await umbraDirection(page, SOLAR, 'moon', 'earth');
+    expect(umbra, 'ось тени Луны должна упираться в Землю').not.toBeNull();
+
+    // Кадр собирается от раздутого радиуса - тот же угловой размер планеты,
+    // та же доля тени в кадре, а значит и прежние пороги настоящего масштаба.
+    await lookDown(page, SOLAR, 'earth', umbra!);
+    const eclipsed = await frameLight(page);
+
+    await lookDown(page, '2026-08-11T17:50:00Z', 'earth', umbra!);
+    const control = await frameLight(page);
+
+    expect(control.median, 'контрольный кадр должен быть освещён').toBeGreaterThan(40);
+    expect(eclipsed.median).toBeLessThan(control.median * 0.6);
+    expect(eclipsed.min).toBeLessThan(2);
+
+    expectNoErrors(errors);
+  });
+
+  test('при ×10 Луна в тени Земли краснеет, а не светится ровно', async ({ page }) => {
+    const errors = await openScene(page);
+    await growTenTimes(page);
+
+    const toSun = await page.evaluate((date) => {
+      const sim = window.sim;
+      sim.setDate(date);
+      sim.clock.paused = true;
+      const moon = sim.system.find('moon').worldPosition;
+      const sun = sim.sun.worldPosition;
+      const x = sun.x - moon.x;
+      const y = sun.y - moon.y;
+      const z = sun.z - moon.z;
+      const l = Math.hypot(x, y, z);
+      return { x: x / l, y: y / l, z: z / l };
+    }, LUNAR);
+
+    await lookDown(page, LUNAR, 'moon', toSun, 3.5);
+    const eclipsed = await frameLight(page, 0.25);
+
+    await lookDown(page, '2026-03-04T11:40:00Z', 'moon', toSun, 3.5);
+    const full = await frameLight(page, 0.25);
+
+    expect(full.median, 'вне затмения Луна освещена').toBeGreaterThan(40);
+    expect(eclipsed.median).toBeLessThan(full.median * 0.5);
+    expect(eclipsed.red).toBeGreaterThan(eclipsed.blue * 2);
+
+    expectNoErrors(errors);
+  });
+
+  test('при ×10 тень Ио идёт по Юпитеру чёрным пятном', async ({ page }) => {
+    const errors = await openScene(page);
+    await growTenTimes(page);
+
+    const umbra = await umbraDirection(page, IO_TRANSIT, 'io', 'jupiter');
+    expect(umbra, 'тень Ио должна попадать на Юпитер').not.toBeNull();
+
+    await lookDown(page, IO_TRANSIT, 'jupiter', umbra!, 3);
+    const transit = await frameLight(page, 0.12, 6);
+
     expect(transit.median, 'облака вокруг пятна освещены').toBeGreaterThan(60);
     expect(transit.min).toBeLessThan(transit.median * 0.3);
 
