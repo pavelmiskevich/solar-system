@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { EARLIEST_JD, LATEST_JD, TIME_SCALES } from '../src/core/clock';
-import { decodeSceneState, encodeSceneState } from '../src/core/sceneState';
+import { decodeSceneState, encodeSceneState, SIZE_PRESETS } from '../src/core/sceneState';
 import { julianDayFromDate } from '../src/core/units';
 
 const JD_2032 = julianDayFromDate(new Date('2032-06-01T12:00:00Z'));
@@ -195,6 +195,40 @@ describe('состояние сцены в адресе', () => {
     expect(decodeSceneState('?b=mars&r=1e-9').view).toMatchObject({ radii: 1.15 });
     // Внутри пределов число не трогается.
     expect(decodeSceneState('?b=mars&r=999.5').view).toMatchObject({ radii: 999.5 });
+  });
+});
+
+describe('множитель размеров в адресе (#252)', () => {
+  it('каждая раздутая ступень возвращается бит в бит', () => {
+    // Первую ступень - настоящие размеры - адрес не пишет, она ниже.
+    for (const k of SIZE_PRESETS.filter((step) => step !== 1)) {
+      const search = encodeSceneState({ sizeExaggeration: k });
+      expect(decodeSceneState(search).sizeExaggeration, `×${k}`).toBe(k);
+    }
+  });
+
+  it('множитель читается глазами в свободной ссылке', () => {
+    const search = encodeSceneState({
+      view: { kind: 'free', position: [-26089093.8, -12401, -144542961.4], yaw: 0, pitch: 0 },
+      sizeExaggeration: 10,
+    });
+
+    expect(search).toContain('m=10');
+  });
+
+  it('настоящие размеры в адрес не пишутся, а старая ссылка открывает именно их', () => {
+    // Отсутствие параметра и есть ×1: ссылки, разосланные до #252, значат
+    // именно настоящие размеры, и переписывать их никто не будет.
+    expect(decodeSceneState('?b=earth&r=3&az=0&el=0&p=1').sizeExaggeration).toBeUndefined();
+    expect(encodeSceneState({ sizeExaggeration: 1 })).not.toContain('m=');
+  });
+
+  it('значение вне лестницы и мусор отбрасываются, остальная ссылка жива', () => {
+    for (const junk of ['', 'abc', '0', '-10', '7', '10000', 'Infinity']) {
+      const decoded = decodeSceneState(`?m=${junk}&b=mars&r=5`);
+      expect(decoded.sizeExaggeration, `m=${junk}`).toBeUndefined();
+      expect(decoded.view?.kind, `m=${junk}`).toBe('body');
+    }
   });
 });
 

@@ -386,7 +386,10 @@ const views = new ViewPresenter({
   aim,
   sunPosition: sun.worldPosition,
   findTarget: (id) => targets.find(id),
-  resetBodySizes: () => sizePresets.apply(0),
+  // Множитель размеров - часть кадра (#252): читается из сцены и ставится без
+  // отвода камеры, синхронизируя шаг лестницы клавиши M.
+  sizeExaggeration: () => system.getSizeExaggeration(),
+  setSizeExaggeration: (value) => sizePresets.setValue(value),
   // Наблюдателю на планете нужна планета даты вида: положения пересчитываются
   // тем же способом, что и в кадре, - повторный вызов на тех же сутках ничего
   // не двигает, и следующий кадр получает нулевой переезд.
