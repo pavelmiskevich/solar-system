@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { AimLock } from '../src/camera/aimLock';
 import { FlightControls } from '../src/camera/flight';
 import { ReferenceFrame } from '../src/camera/frame';
+import { fitFovDeg } from '../src/camera/framing';
 import { OrbitControls } from '../src/camera/orbit';
 import { TravelController, type TravelTarget } from '../src/camera/travel';
 import {
@@ -53,6 +54,10 @@ interface Harness {
   marks: string[];
   /** Расстояние, на которое просили сбросить экспозицию, или -1 если не просили. */
   exposure: () => number;
+  /** Поле зрения, которое просил поставить показ, или null - «верни обычное». */
+  fov: () => number | null;
+  /** Пропорции окна, которые показу отвечает страница. */
+  setAspect(aspect: number): void;
   /** Тело поддельной сцены: позиция и радиус, остальное показу не нужно. */
   addBody(id: string, worldPosition: Vector3, radius: number): TravelTarget;
   setGreeting(greeting: ActiveGreeting | null): void;
@@ -70,6 +75,8 @@ function harness(greeting0: ActiveGreeting | null = null, system?: SolarSystem):
   const bodies = new Map<string, TravelTarget>();
   let greeting = greeting0;
   let exposureDistance = -1;
+  let fovRequested: number | null = null;
+  let aspect = 900 / 600;
 
   const selection: ViewSelection = {
     setBody: (id) => marks.push(`body:${id ?? '-'}`),
@@ -108,6 +115,10 @@ function harness(greeting0: ActiveGreeting | null = null, system?: SolarSystem):
     resetExposure: (distance) => {
       exposureDistance = distance;
     },
+    aspect: () => aspect,
+    setBaseFov: (fov) => {
+      fovRequested = fov;
+    },
   });
 
   return {
@@ -120,6 +131,10 @@ function harness(greeting0: ActiveGreeting | null = null, system?: SolarSystem):
     sunPosition,
     marks,
     exposure: () => exposureDistance,
+    fov: () => fovRequested,
+    setAspect(next) {
+      aspect = next;
+    },
     addBody(id, worldPosition, radius) {
       const target: TravelTarget = { id, name: id, worldPosition, radius };
       bodies.set(id, target);
@@ -137,6 +152,7 @@ function eventRow(
   body: string,
   state: EventRow['state'],
   jd = 2460000.5,
+  frame?: EventRow['frame'],
 ): EventRow {
   return {
     id,
@@ -148,6 +164,7 @@ function eventRow(
     group: 'sky',
     key: id,
     state,
+    ...(frame ? { frame } : {}),
   };
 }
 
@@ -437,6 +454,80 @@ describe('показ видов', () => {
       'scenario:-',
       'event:great-conjunction',
     ]);
+  });
+
+  it('широкий парад раздвигает поле зрения по пропорциям окна', () => {
+    const h = harness();
+    const frame = { halfWidthDeg: 28.1, halfHeightDeg: 0.6 };
+    const row = eventRow(
+      'planet-parade-2028',
+      'mars',
+      {
+        jd: 2462067.1,
+        timeScale: 1,
+        paused: true,
+        view: { kind: 'free', position: [0, 0, 0], yaw: 0, pitch: 0 },
+      },
+      2462067.1,
+      frame,
+    );
+    h.setAspect(390 / 844);
+
+    h.views.showEvent(row);
+
+    expect(h.fov()).toBeCloseTo(fitFovDeg(frame, 390 / 844), 9);
+  });
+
+  it('поворот экрана переставляет кадр парада без нового показа', () => {
+    const h = harness();
+    const frame = { halfWidthDeg: 28.1, halfHeightDeg: 0.6 };
+    const row = eventRow(
+      'planet-parade-2028',
+      'mars',
+      {
+        jd: 2462067.1,
+        timeScale: 1,
+        paused: true,
+        view: { kind: 'free', position: [0, 0, 0], yaw: 0, pitch: 0 },
+      },
+      2462067.1,
+      frame,
+    );
+    h.setAspect(390 / 844);
+    h.views.showEvent(row);
+    const portraitFov = h.fov();
+    expect(portraitFov).not.toBeNull();
+
+    h.setAspect(1280 / 600);
+    h.views.refit();
+
+    // В ландшафте та же группа просит куда меньше: кадр подобрались заново.
+    expect(h.fov()).not.toBe(portraitFov);
+    expect(h.fov()).toBeCloseTo(fitFovDeg(frame, 1280 / 600), 9);
+  });
+
+  it('вид без группы возвращает поле зрения по умолчанию', () => {
+    const h = harness();
+    const row = eventRow(
+      'planet-parade-2028',
+      'mars',
+      {
+        jd: 2462067.1,
+        timeScale: 1,
+        paused: true,
+        view: { kind: 'free', position: [0, 0, 0], yaw: 0, pitch: 0 },
+      },
+      2462067.1,
+      { halfWidthDeg: 28.1, halfHeightDeg: 0.6 },
+    );
+    h.views.showEvent(row);
+    expect(h.fov()).not.toBeNull();
+
+    h.views.showFreeView({ jd: 2460000.5, paused: false });
+
+    // null - знак сцене вернуть обычное поле: без него парад остался бы
+    // раздвинутым на всех видах, показанных после него.
+    expect(h.fov()).toBeNull();
   });
 
   it('свободный вид снимает начатый перелёт и отпускает привязку', () => {

@@ -1,5 +1,7 @@
 import { Vector3 } from 'three';
 
+import { DEG, RAD } from '../core/units';
+
 /**
  * Подбор точки, с которой на тело стоит смотреть.
  *
@@ -86,4 +88,35 @@ export function framingPosition(
   out.applyAxisAngle(toSun, elevation).normalize();
 
   return out.multiplyScalar(distance).add(bodyWorldPosition);
+}
+
+/**
+ * Угловые границы группы тел в кадре: полуширина и полувысота относительно
+ * центра взгляда, градусы.
+ */
+export interface GroupFrame {
+  halfWidthDeg: number;
+  halfHeightDeg: number;
+}
+
+/** Запас кадра вокруг группы: крайнее тело не должно касаться края экрана. */
+const FIT_MARGIN = 1.1;
+
+/** Предел подбора: шире этого поля прямой горизонт заметно выгибается дугой. */
+const MAX_FIT_FOV = 120;
+
+/**
+ * Вертикальное поле зрения, при котором группа влезает в окно данных пропорций.
+ *
+ * Камера задаёт одно вертикальное поле; горизонтальное выходит из него умножением
+ * на пропорции окна. Поэтому нужное поле - большее из двух: полувысота группы
+ * сама по себе и полуширина, приведённая к вертикали через `atan(tan(w)/aspect)`.
+ * Так в портрете горизонтальная дуга парада раздвигает вертикаль, а в широком
+ * окне то же поле, наоборот, сжимается под группу (#255).
+ */
+export function fitFovDeg(frame: GroupFrame, aspect: number): number {
+  const halfWidth = frame.halfWidthDeg * FIT_MARGIN * DEG;
+  const halfHeight = frame.halfHeightDeg * FIT_MARGIN * DEG;
+  const half = Math.max(halfHeight, Math.atan(Math.tan(halfWidth) / Math.max(aspect, 1e-3)));
+  return Math.min(2 * half * RAD, MAX_FIT_FOV);
 }

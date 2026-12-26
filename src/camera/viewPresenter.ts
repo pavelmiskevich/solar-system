@@ -1,7 +1,7 @@
 import { Euler, Quaternion, Vector3 } from 'three';
 
 import { language } from '../i18n';
-import type { EventRow } from '../data/events';
+import type { EventFrame, EventRow } from '../data/events';
 import { greetingAddressJd } from '../data/greetings';
 import { scenarioById } from '../data/scenarios';
 import type { BodyView, FreeView, SceneState } from '../core/sceneState';
@@ -9,6 +9,7 @@ import type { SimClock } from '../core/clock';
 import { DEG } from '../core/units';
 import type { AimLock } from './aimLock';
 import type { FlightControls } from './flight';
+import { fitFovDeg } from './framing';
 import type { ReferenceFrame } from './frame';
 import type { OrbitControls } from './orbit';
 import type { TravelController, TravelTarget } from './travel';
@@ -83,6 +84,14 @@ export interface ViewDependencies {
   selection: ViewSelection;
   /** Сброс экспозиции после мгновенной перестановки камеры: иначе первый кадр белый. */
   resetExposure(distance: number): void;
+  /** Пропорции окна (ширина к высоте): по ним кадру группы берут поле зрения. */
+  aspect(): number;
+  /**
+   * Базовое поле зрения сцены, градусы; null - вернуть обычное. Показать
+   * группу тел просят поле, подобранное по её угловым границам и пропорциям
+   * окна, - любой другой вид просит обычное (#255).
+   */
+  setBaseFov(fov: number | null): void;
 }
 
 export class ViewPresenter {
@@ -91,6 +100,15 @@ export class ViewPresenter {
   private readonly orientation = new Quaternion();
   private readonly offset = new Vector3();
   private readonly position = new Vector3();
+
+  /**
+   * Угловые границы показанной сейчас группы тел или null.
+   *
+   * Пока они показаны, поле зрения сцены подобрано под них и пропорции окна;
+   * поворот экрана перебирает подбор по `refit`. Любой другой вид сбрасывает
+   * и границы, и поле (`#255`).
+   */
+  private groupFrame: EventFrame | null = null;
 
   constructor(private readonly deps: ViewDependencies) {}
 
@@ -261,12 +279,33 @@ export class ViewPresenter {
       // может оказаться внутри планеты.
       this.deps.resetBodySizes();
       this.showFreeView(row.state);
+      // Кадр группы берётся по её угловым границам и пропорциям окна: у
+      // вертикального экрана те же участники просят куда более широкое поле,
+      // чем у горизонтального (#255). Границ нет у тесных геоцентрических
+      // видов - там и прежний кадр не обрезал никого.
+      this.groupFrame = row.frame ?? null;
+      this.refit();
     } else if (!this.showView(row.body, { ...row.state, view: row.state.view })) {
       return;
     }
 
     this.deps.selection.setScenario(null);
     this.deps.selection.setEvent(row.id);
+  }
+
+  /**
+   * Переставить поле зрения показанной группы под нынешние пропорции окна.
+   *
+   * Зовётся при показе события и при повороте экрана или resize: кадр был взят
+   * под прежние пропорции, а с новыми крайние участники снова могут не влезть.
+   * Без показанной группы делать нечего: обычное поле от размеров окна не
+   * зависит.
+   */
+  refit(): void {
+    if (!this.groupFrame) return;
+    const aspect = this.deps.aspect();
+    if (!(aspect > 0)) return;
+    this.deps.setBaseFov(fitFovDeg(this.groupFrame, aspect));
   }
 
   /**
@@ -287,6 +326,11 @@ export class ViewPresenter {
     frame.release();
     orbit.release();
     aim.release();
+    // Кадр здесь обычный: ни поздравление, ни ссылка на свободный вид группы
+    // не несут - поле по умолчанию. У события с группой showEvent подберёт
+    // его сразу после этого.
+    this.groupFrame = null;
+    this.deps.setBaseFov(null);
     this.apply(state);
 
     this.deps.selection.setBody(null);
@@ -313,6 +357,9 @@ export class ViewPresenter {
     frame.release();
     orbit.release();
     aim.release();
+    // Вид на тело или готовый вид не показывают группу: поле зрения - обычное.
+    this.groupFrame = null;
+    this.deps.setBaseFov(null);
     travel.start(target, flight.worldPosition, this.deps.sunPosition, {
       direction: directionFromAngles(state.view.azimuth, state.view.elevation, this.offset),
       // В радиусах, а не в километрах: перелёт пересчитает дистанцию против
