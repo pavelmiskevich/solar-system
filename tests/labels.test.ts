@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { PerspectiveCamera, Vector3 } from 'three';
 
 import {
@@ -262,6 +262,16 @@ describe('подпись закрытого тела', () => {
  * так щелчок по пустому небу улетал к комете Галлея (#280).
  */
 describe('видимость подписей', () => {
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+
+  afterAll(() => {
+    if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+  });
+
   /**
    * Узел страницы в минимальном виде: слой трогает у него только `style`,
    * класс, детей и слушатели. Проверяется, какие свойства выставляет слой, а не

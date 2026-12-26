@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 
 import { DialogFocus } from '../src/ui/a11y';
 
@@ -112,7 +112,16 @@ const document = { activeElement: body as FakeNode, body };
 
 // a11y проверяет `active instanceof HTMLElement`, поэтому для проверяемого кода
 // подмена и есть тот самый HTMLElement.
+const originalHtmlElement = Object.getOwnPropertyDescriptor(globalThis, 'HTMLElement');
+const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
 Object.assign(globalThis, { HTMLElement: FakeNode, document });
+
+afterAll(() => {
+  if (originalHtmlElement) Object.defineProperty(globalThis, 'HTMLElement', originalHtmlElement);
+  else Reflect.deleteProperty(globalThis, 'HTMLElement');
+  if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
+  else Reflect.deleteProperty(globalThis, 'document');
+});
 
 /** Где сейчас фокус - подписью узла. */
 function focused(): string {

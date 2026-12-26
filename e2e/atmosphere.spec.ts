@@ -175,7 +175,9 @@ async function lookUpPolarSky(page: Page, altitude: number, pitch: number): Prom
   );
 
   // Экспозиция подтягивается полторы секунды, и меряем мы именно её результат.
-  await page.waitForTimeout(2500);
+  // Ждём стабильность по кадрам, а не настенную паузу: на подвешенном растере
+  // секундомер соврёт, что экспозиция уже устоялась (#305).
+  await waitForStableExposure(page);
   await waitForFrames(page, 3);
 }
 
