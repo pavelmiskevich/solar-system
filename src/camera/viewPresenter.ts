@@ -60,8 +60,14 @@ export interface ViewDependencies {
   sunPosition: Vector3;
   /** Тела сцены; неизвестного тела может и не быть - вид тогда не показан. */
   findTarget(id: string): TravelTarget | undefined;
-  /** Вернуть телам настоящие размеры перед постановкой камеры по эфемеридам. */
-  resetBodySizes(): void;
+  /** Множитель размеров сейчас: он тоже часть кадра, которым делятся (#252). */
+  sizeExaggeration(): number;
+  /**
+   * Поставить множитель размеров (например, из ссылки до расстановки камеры
+   * или `1` перед постановкой камеры по эфемеридам). Объединяет прежний
+   * `resetBodySizes` и восстановление `m=` из адреса (#252).
+   */
+  setSizeExaggeration(value: number): void;
   /**
    * Переставить тела на данные сутки, не дожидаясь кадра.
    *
@@ -116,6 +122,10 @@ export class ViewPresenter {
       timeScale: clock.timeScale,
       paused: clock.paused,
       language: language(),
+      // Видят тела или нет - на кадр влияет ступень размеров: от неё зависят
+      // видимые радиусы, орбиты спутников и положение Земли относительно
+      // барицентра, с которыми снимались и координаты камеры (#252).
+      sizeExaggeration: this.deps.sizeExaggeration(),
     };
     if (greeting) state.greeting = greeting.id;
 
@@ -158,10 +168,20 @@ export class ViewPresenter {
    * Перелёт здесь был бы кино вместо обещанного кадра: человек открыл ссылку
    * «смотри, вот затмение», а ему семь секунд показывают дорогу к нему.
    *
-   * Дата и скорость времени здесь не при чём: к моменту ссылки часы уже
-   * заведены - их ставит запуск страницы или `showFreeView`.
+   * Множитель размеров - исключение из «часы здесь ни при чём»: он ставится
+   * первым, потому что координаты в ссылке сняты при нём. Дата и скорость
+   * времени по-прежнему не местное дело: к моменту ссылки часы уже заведены -
+   * их ставит запуск страницы или `showFreeView`.
    */
   apply(state: SceneState): void {
+    // Множитель ставится первым и до всякой камеры (#252): координаты в ссылке
+    // сняты при нём, а без него тела остались бы настоящими - и тот же кадр
+    // стал бы другим. Ссылка без множителя оставляет ступень как есть: так
+    // открываются все ссылки, разосланные до #252.
+    if (state.sizeExaggeration !== undefined) {
+      this.deps.setSizeExaggeration(state.sizeExaggeration);
+    }
+
     const { view } = state;
     if (!view) return;
 
@@ -237,7 +257,7 @@ export class ViewPresenter {
     // ссылке, - иначе перелёт нацелил бы её на центр планеты, а не на Солнце.
     if (scenario.state.view.kind === 'free') {
       // Координаты на оси тени рассчитаны для настоящих размеров планеты и спутника.
-      this.deps.resetBodySizes();
+      this.deps.setSizeExaggeration(1);
       this.showFreeView(scenario.state);
     } else if (!this.showView(scenario.body, { ...scenario.state, view: scenario.state.view })) {
       return;
@@ -259,7 +279,7 @@ export class ViewPresenter {
     if (row.state.view.kind === 'free') {
       // При увеличении тел точка наблюдения у Земли или под тенью спутника
       // может оказаться внутри планеты.
-      this.deps.resetBodySizes();
+      this.deps.setSizeExaggeration(1);
       this.showFreeView(row.state);
     } else if (!this.showView(row.body, { ...row.state, view: row.state.view })) {
       return;
