@@ -1,5 +1,5 @@
 import { EARLIEST_JD, LATEST_JD } from '../core/clock';
-import { RAD, dateFromJulianDay } from '../core/units';
+import { DEG, RAD, dateFromJulianDay } from '../core/units';
 import type { BodyView, FreeView, SceneState } from '../core/sceneState';
 import { strings } from '../i18n';
 import type { ParadeSky } from '../i18n/ru';
@@ -58,7 +58,20 @@ export interface EventRow {
    * ближайшую (см. visibleRows).
    */
   key: string;
+  /**
+   * Угловые границы группы участников в кадре вида: полуширина и полувысота
+   * относительно центра взгляда, градусы. Бывают у родов, чей вид смотрит с
+   * Земли на группу; по ним показ подбирает поле зрения под пропорции окна
+   * (#255). Границы не зависят от окна: его повернут и после сборки списка.
+   */
+  frame?: EventFrame;
   state: SceneState & { view: BodyView | FreeView };
+}
+
+/** Угловые границы группы тел: см. `EventRow.frame`. */
+export interface EventFrame {
+  halfWidthDeg: number;
+  halfHeightDeg: number;
 }
 
 /**
@@ -177,20 +190,53 @@ const EARTH_RADIUS_KM = 6378.137;
  * отстоящим от неё на две десятых градуса. Второе тело - ровно то, ради чего
  * эти строки и открывают, - в кадре не остаётся.
  *
- * Направление взгляда - середина группы: сумма единичных направлений на
- * участников. У тесной группы она и есть её середина, а считать биссектрису по
- * краям дуги значило бы выбирать, какой край первый.
+ * Направление взгляда - биссектриса самой широкой пары участников. Среднее
+ * всех единичных направлений смещается к тесному скоплению на одном краю дуги
+ * (например, парад 22 октября 2028 с Венерой, Юпитером и Меркурием против
+ * одного Марса), из-за чего группа требует лишнего поля зрения (#255). Для пары
+ * тел биссектриса и среднее совпадают.
  */
 function geocentricView(event: AstronomicalEvent): FreeView {
   const earth = heliocentric('earth', event.jd);
 
-  const middle = { x: 0, y: 0, z: 0 };
-  for (const id of event.bodies) {
+  const units = event.bodies.map((id) => {
     const v = towards('earth', id, event.jd);
     const length = Math.hypot(v.x, v.y, v.z) || 1;
-    middle.x += v.x / length;
-    middle.y += v.y / length;
-    middle.z += v.z / length;
+    return { x: v.x / length, y: v.y / length, z: v.z / length };
+  });
+
+  const middle = { x: 0, y: 0, z: 0 };
+  if (units.length >= 2) {
+    let minDot = Infinity;
+    let first = units[0]!;
+    let second = units[1]!;
+    for (let i = 0; i < units.length; i++) {
+      for (let j = i + 1; j < units.length; j++) {
+        const a = units[i]!;
+        const b = units[j]!;
+        const dot = a.x * b.x + a.y * b.y + a.z * b.z;
+        if (dot < minDot) {
+          minDot = dot;
+          first = a;
+          second = b;
+        }
+      }
+    }
+    middle.x = first.x + second.x;
+    middle.y = first.y + second.y;
+    middle.z = first.z + second.z;
+  }
+
+  // Вырожденный случай (одна точка или пара строго напротив): сумма всех.
+  if (Math.hypot(middle.x, middle.y, middle.z) < 1e-9) {
+    middle.x = 0;
+    middle.y = 0;
+    middle.z = 0;
+    for (const u of units) {
+      middle.x += u.x;
+      middle.y += u.y;
+      middle.z += u.z;
+    }
   }
 
   const length = Math.hypot(middle.x, middle.y, middle.z) || 1;
@@ -219,6 +265,59 @@ function geocentricView(event: AstronomicalEvent): FreeView {
     yaw: Math.atan2(-forward.x, -forward.z) * RAD,
     pitch: Math.asin(Math.max(-1, Math.min(1, forward.y))) * RAD,
   };
+}
+
+/**
+ * Угловые границы участников события в кадре геоцентрического вида.
+ *
+ * Направление на каждого участника считается в базисе кадра взгляда: вперёд -
+ * вдоль взгляда, вбок и вверх - оси, которые берёт камера без крена (верх мира
+ * - мировой +y). Границы группы - наибольший абсолютный уклон участников от
+ * центра, их и хранят в градусах, не завися от окна: поле зрения кадра подбирают
+ * по ним и пропорциям окна при показе события, а не здесь (#255). Окно к тому
+ * времени может оказаться и повёрнутым.
+ */
+function geocentricFrame(event: AstronomicalEvent, view: FreeView): EventFrame {
+  // Направление взгляда из углов - те же равенства, что обращает geocentricView.
+  const cosPitch = Math.cos(view.pitch * DEG);
+  const forward = {
+    x: -Math.sin(view.yaw * DEG) * cosPitch,
+    y: Math.sin(view.pitch * DEG),
+    z: -Math.cos(view.yaw * DEG) * cosPitch,
+  };
+
+  // Боковая ось камеры без крена: векторное произведение направления с верхом
+  // мира. При взгляде отвесно вверх или вниз оно гаснет - тогда берутся любые
+  // оси поперёк.
+  let right = { x: -forward.z, y: 0, z: forward.x };
+  const rightLength = Math.hypot(right.x, right.z);
+  right =
+    rightLength > 1e-9
+      ? { x: right.x / rightLength, y: 0, z: right.z / rightLength }
+      : { x: 1, y: 0, z: 0 };
+  const up = {
+    x: right.y * forward.z - right.z * forward.y,
+    y: right.z * forward.x - right.x * forward.z,
+    z: right.x * forward.y - right.y * forward.x,
+  };
+
+  let halfWidthDeg = 0;
+  let halfHeightDeg = 0;
+  for (const id of event.bodies) {
+    const v = towards('earth', id, event.jd);
+    const length = Math.hypot(v.x, v.y, v.z) || 1;
+    // Эклиптическое направление - в оси сцены, тот же перевод, что у вида.
+    const x = v.x / length;
+    const y = v.z / length;
+    const z = -v.y / length;
+    const ahead = x * forward.x + y * forward.y + z * forward.z;
+    const sideways = x * right.x + y * right.y + z * right.z;
+    const vertical = x * up.x + y * up.y + z * up.z;
+    halfWidthDeg = Math.max(halfWidthDeg, Math.abs(Math.atan2(sideways, ahead)) * RAD);
+    halfHeightDeg = Math.max(halfHeightDeg, Math.abs(Math.atan2(vertical, ahead)) * RAD);
+  }
+
+  return { halfWidthDeg, halfHeightDeg };
 }
 
 /* ── Парад планет ─────────────────────────────────────────────────────────── */
@@ -421,7 +520,7 @@ export function describeEvent(event: AstronomicalEvent): EventRow {
       : { kind: 'body', body, radii, ...anglesFromEcliptic(towards(body, from, event.jd)) };
   const sky: ParadeSky = event.kind === 'planet-parade' ? skyOf(event) : 'both';
 
-  return {
+  const row: EventRow = {
     id: rowId(event),
     // Слова читаются при каждом обращении: список событий держится в памяти,
     // пока дата не ушла за его край, а язык за это время могут сменить.
@@ -443,6 +542,15 @@ export function describeEvent(event: AstronomicalEvent): EventRow {
       view,
     },
   };
+
+  // У геоцентрического вида есть ещё и границы группы: по ним показ подберёт
+  // поле зрения под пропорции окна. У тесной группы границы малы и поле не
+  // раздвинется - вид останется таким, каким был до #255.
+  if (GEOCENTRIC_KINDS.has(event.kind) && view.kind === 'free') {
+    row.frame = geocentricFrame(event, view);
+  }
+
+  return row;
 }
 
 /**

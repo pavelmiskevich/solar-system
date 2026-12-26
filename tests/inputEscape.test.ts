@@ -119,6 +119,7 @@ function mount(state: MountState = {}) {
   // Подсветка списков снимается одним вызовом наружу: прерванный перелёт вёл ни
   // к телу, ни к виду, ни к событию, и какой из трёх был подсвечен - знает сцена.
   const clearSelection = vi.fn();
+  const clearGroupFrame = vi.fn();
   const closeGreeting = vi.fn();
   const hint = { classList: { add: vi.fn(), remove: vi.fn() } };
   const canvas = makeCanvas();
@@ -148,9 +149,10 @@ function mount(state: MountState = {}) {
     closeGreeting,
     greetingOpen: () => state.greetingOpen ?? false,
     clearSelection,
+    clearGroupFrame,
   } as unknown as SceneInputOptions);
 
-  return { help, support, tour, travel, bodyList, orbit, clearSelection, closeGreeting, hint, canvas, clock };
+  return { help, support, tour, travel, bodyList, orbit, clearSelection, clearGroupFrame, closeGreeting, hint, canvas, clock };
 }
 
 describe('Esc в обработчике клавиш', () => {
@@ -243,11 +245,26 @@ describe('Esc в обработчике клавиш', () => {
   it('руль отнимает орбитальный режим даже при открытой справке', () => {
     // Исключение касается одной Esc как закрывающей клавиши; клавиша полёта
     // при открытой справке - это всё так же взятые рули.
-    const { orbit } = mount({ helpOpen: true });
+    const { orbit, clearGroupFrame } = mount({ helpOpen: true });
 
     press('KeyW');
 
     expect(orbit.release).toHaveBeenCalled();
+    expect(clearGroupFrame).toHaveBeenCalled();
+  });
+
+  it('Esc при закрытых диалогах снимает подбор кадра группы, при открытых - нет', () => {
+    const closed = mount();
+    press('Escape');
+    expect(closed.clearGroupFrame).toHaveBeenCalled();
+
+    const withHelp = mount({ helpOpen: true });
+    press('Escape');
+    expect(withHelp.clearGroupFrame).not.toHaveBeenCalled();
+
+    const withGreeting = mount({ greetingOpen: true });
+    press('Escape');
+    expect(withGreeting.clearGroupFrame).not.toHaveBeenCalled();
   });
 });
 
@@ -256,12 +273,21 @@ describe('щелчок по пустому небу', () => {
     // Тело, готовый вид и событие подсвечиваются по очереди: прерванный перелёт
     // вёл одно из трёх, и гасить только тело - значит оставить подсвеченным вид,
     // к которому камера уже не летит (#296).
-    const { travel, clearSelection, canvas } = mount({ travelActive: true });
+    const { travel, clearSelection, clearGroupFrame, canvas } = mount({ travelActive: true });
 
     canvas.click();
 
     expect(travel.cancel).toHaveBeenCalled();
     expect(clearSelection).toHaveBeenCalled();
+    expect(clearGroupFrame).toHaveBeenCalled();
+  });
+
+  it('без перелёта тоже снимает подбор кадра группы', () => {
+    const { clearGroupFrame, canvas } = mount();
+
+    canvas.click();
+
+    expect(clearGroupFrame).toHaveBeenCalled();
   });
 
   it('гасит подсказку каждым щелчком, а не только первым', () => {
@@ -342,6 +368,7 @@ describe('Автоповтор удерживаемой Esc', () => {
       closeGreeting,
       greetingOpen: () => greetingOpen,
       clearSelection: vi.fn(),
+      clearGroupFrame: vi.fn(),
     } as unknown as SceneInputOptions);
 
     press('Escape');
