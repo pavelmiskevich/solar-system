@@ -4,8 +4,10 @@ import { PerspectiveCamera, Vector3 } from 'three';
 import {
   isHiddenBehindDisc,
   keepWithoutOverlap,
+  LabelLayer,
   type LabelBox,
   type LabelDisc,
+  type LabelSource,
 } from '../src/ui/labels';
 import {
   angularRadiusPixels,
@@ -247,5 +249,100 @@ describe('подпись закрытого тела', () => {
     const atLimb = disc(800 + 185, 450, 1.2, 1_371_366);
 
     expect(isHiddenBehindDisc([jupiter, atLimb], 1)).toBe(false);
+  });
+});
+
+/*
+ * Видимость узлов подписей.
+ *
+ * Прозрачность для курсора не работает: `opacity: 0` скрывает картинку, но
+ * узел остаётся мишенью. Подписи, которым в кадре не нашлось места, лежат
+ * стопкой в левом верхнем углу (`left: 0; top: 0`, transform не выставлен), и
+ * без `visibility: hidden` этот угол превращается в кнопку ближайшего из них:
+ * так щелчок по пустому небу улетал к комете Галлея (#280).
+ */
+describe('видимость подписей', () => {
+  /**
+   * Узел страницы в минимальном виде: слой трогает у него только `style`,
+   * класс, детей и слушатели. Проверяется, какие свойства выставляет слой, а не
+   * как браузер их рисует.
+   */
+  class FakeElement {
+    readonly style: Record<string, string> = {};
+    readonly children: FakeElement[] = [];
+    className = '';
+    textContent = '';
+    readonly classList = { toggle: () => undefined };
+
+    addEventListener(): void {}
+
+    append(...nodes: FakeElement[]): void {
+      this.children.push(...nodes);
+    }
+
+    appendChild(node: FakeElement): FakeElement {
+      this.children.push(node);
+      return node;
+    }
+  }
+
+  function source(id: string, position: Vector3, drawn: () => boolean): LabelSource {
+    return { id, name: id, renderPosition: position, radius: 1000, isDrawn: drawn };
+  }
+
+  /** Слой над страницей-заглушкой: сам слой и созданные им узлы подписей. */
+  function makeLayer(...sources: LabelSource[]): { layer: LabelLayer; labels: FakeElement[] } {
+    const created: FakeElement[] = [];
+    const page = {
+      createElement: (): FakeElement => {
+        const element = new FakeElement();
+        created.push(element);
+        return element;
+      },
+    };
+    Object.assign(globalThis, { document: page, window: page });
+
+    const container = new FakeElement();
+    const layer = new LabelLayer(container as unknown as HTMLElement, sources, () => undefined);
+    // Внутри каждой подписи есть узлы имени и расстояния - они создаются тем же
+    // способом, поэтому берутся только сами подписи.
+    return { layer, labels: created.filter((element) => element.className === 'label') };
+  }
+
+  it('только что созданная подпись скрыта', () => {
+    // Тело, которого на старте не видно: подпись создаётся сразу для всех тел,
+    // а рисоваться она может не начать никогда.
+    const { labels } = makeLayer(
+      source('halley', new Vector3(5e8, 3e8, -9e8), () => false),
+      source('pluto', new Vector3(-4e8, -2e8, -6e8), () => false),
+    );
+
+    expect(labels).toHaveLength(2);
+    for (const element of labels) {
+      expect(element.style.opacity).toBe('0');
+      expect(element.style.visibility).toBe('hidden');
+    }
+  });
+
+  it('вышедшая в кадр подпись снова видима', () => {
+    const { layer, labels } = makeLayer(source('earth', new Vector3(0, 0, -1e8), () => true));
+
+    layer.update(makeCamera(), WIDTH, HEIGHT, 1);
+
+    expect(labels[0]!.style.opacity).toBe('1');
+    expect(labels[0]!.style.visibility).toBe('visible');
+  });
+
+  it('снова убранная из кадра подпись уходит в hidden, а не остаётся невидимой мишенью', () => {
+    let drawn = true;
+    const { layer, labels } = makeLayer(source('earth', new Vector3(0, 0, -1e8), () => drawn));
+    layer.update(makeCamera(), WIDTH, HEIGHT, 1);
+    expect(labels[0]!.style.visibility).toBe('visible');
+
+    drawn = false;
+    layer.update(makeCamera(), WIDTH, HEIGHT, 1);
+
+    expect(labels[0]!.style.opacity).toBe('0');
+    expect(labels[0]!.style.visibility).toBe('hidden');
   });
 });

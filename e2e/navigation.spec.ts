@@ -141,6 +141,28 @@ test.describe('перелёты', () => {
     expect(await page.evaluate(() => window.sim.travel.targetId)).toBe('mercury');
   });
 
+  test('клик по пустому небу в углу кадра никуда не уводит', async ({ page }) => {
+    const errors = await openScene(page);
+
+    // Скрытые подписи лежат стопкой в левом верхнем углу кадра: transform у них
+    // не выставлен, и они стоят там, где `left: 0; top: 0`. Прозрачность узла с
+    // пути курсора не убирает, поэтому угол отвечал перелётом к комете Галлея -
+    // последнему из скрытых в порядке раскладки (#280).
+    const corner = { x: 20, y: 10 };
+
+    await page.mouse.move(corner.x, corner.y);
+    await waitForFrames(page, 2);
+    expect(await page.evaluate(() => window.sim.labels.highlightedId)).toBeNull();
+
+    await page.mouse.click(corner.x, corner.y);
+    await waitForFrames(page, 2);
+
+    expect(await page.evaluate(() => window.sim.travel.isActive)).toBe(false);
+    expect(await page.evaluate(() => window.sim.travel.targetId)).toBeNull();
+
+    expectNoErrors(errors);
+  });
+
   test('клавиша движения прерывает перелёт', async ({ page }) => {
     await openScene(page);
 
