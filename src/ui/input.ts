@@ -116,6 +116,14 @@ export interface SceneInputOptions {
    * из трёх списков подсвечен - знает только сцена (#296).
    */
   clearSelection(): void;
+  /**
+   * Снять подбор поля зрения под группу тел при взятии управления (#255).
+   *
+   * Клавиши полёта и щелчок по пустому небу уводят от показанного парада:
+   * расширенный угол зрения обязан вернуться к обычному, а не оставаться на
+   * всей последующей прогулке по системе.
+   */
+  clearGroupFrame(): void;
 }
 
 export function bindSceneInput(options: SceneInputOptions): void {
@@ -170,6 +178,7 @@ function bindKeyboard(options: SceneInputOptions): void {
       // Тронул рули - вышел из орбитального режима. Иначе камера сопротивлялась
       // бы движению: каждый кадр она возвращалась бы на свою окружность.
       orbit.release();
+      options.clearGroupFrame();
     }
 
     switch (event.code) {
@@ -539,8 +548,12 @@ function bindPointer(options: SceneInputOptions): void {
     if (travel.isActive) {
       travel.cancel();
       options.clearSelection();
+      options.clearGroupFrame();
       return;
     }
+
+    // Щелчок по пустому небу уводит от парада к свободному осмотру (#255).
+    options.clearGroupFrame();
 
     // Захват мыши на сенсорном экране и невозможен, и вреден: захватывать
     // нечего, а захваченным полёт считал бы себя всерьёз - и перестал бы
