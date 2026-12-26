@@ -33,7 +33,7 @@ const domStub = {
 Object.assign(globalThis, { document: domStub, window: domStub });
 
 /** Слать клавишу окну так, как это делает браузер без поля в фокусе. */
-function press(code: string): void {
+function press(code: string, repeat = false): void {
   const handler = listeners.get('keydown');
   if (!handler) throw new Error('ввод не повесил обработчик keydown');
   handler({
@@ -42,7 +42,7 @@ function press(code: string): void {
     ctrlKey: false,
     altKey: false,
     metaKey: false,
-    repeat: false,
+    repeat,
   } as unknown as KeyboardEvent);
 }
 
@@ -122,11 +122,12 @@ function mount(state: MountState = {}) {
   const closeGreeting = vi.fn();
   const hint = { classList: { add: vi.fn(), remove: vi.fn() } };
   const canvas = makeCanvas();
+  const clock = { paused: false, stepScale: vi.fn() };
 
   bindSceneInput({
     canvas,
     camera: {},
-    clock: { paused: false, stepScale: () => {} },
+    clock,
     flight: { isLocked: false, requestLook: vi.fn() },
     travel,
     tour,
@@ -149,7 +150,7 @@ function mount(state: MountState = {}) {
     clearSelection,
   } as unknown as SceneInputOptions);
 
-  return { help, support, tour, travel, bodyList, orbit, clearSelection, closeGreeting, hint, canvas };
+  return { help, support, tour, travel, bodyList, orbit, clearSelection, closeGreeting, hint, canvas, clock };
 }
 
 describe('Esc в обработчике клавиш', () => {
@@ -275,5 +276,123 @@ describe('щелчок по пустому небу', () => {
 
     expect(hint.classList.add).toHaveBeenCalledTimes(2);
     expect(hint.classList.add).toHaveBeenCalledWith('hidden');
+  });
+});
+
+/**
+ * Автоповтор удерживаемой клавиши (#253).
+ *
+ * Браузер не считает удержанную клавишу новым нажатием: он шлёт события с
+ * флагом повтора. Проверка флага стояла после блока «взял рули», и Esc
+ * получалось двумя руками: первое нажатие закрывало справку и оставляло
+ * орбитальный режим (защита из #241), а к автоповтору диалог уже закрыт - и
+ * тот же физический жест снимал орбиту, колесо переставало приближать тело.
+ */
+describe('Автоповтор удерживаемой Esc', () => {
+  it('удержание Esc при закрытии справки оставляет орбитальный режим', () => {
+    const { help, orbit } = mount({ helpOpen: true });
+
+    press('Escape');
+    // То же нажатие на частоте автоповтора.
+    press('Escape', true);
+
+    expect(help.isOpen).toBe(false);
+    expect(orbit.release, 'автоповтор взял рули').not.toHaveBeenCalled();
+  });
+
+  it('удержание Esc при закрытии поддержки оставляет орбитальный режим', () => {
+    const { support, orbit } = mount({ supportOpen: true });
+
+    press('Escape');
+    press('Escape', true);
+
+    expect(support.isOpen).toBe(false);
+    expect(orbit.release, 'автоповтор взял рули').not.toHaveBeenCalled();
+  });
+
+  it('удержание Esc при закрытии плашки поздравления оставляет орбитальный режим', () => {
+    let greetingOpen = true;
+    const { orbit } = mount({ greetingOpen: true });
+    // Симулируем закрытие плашки первым нажатием: к автоповтору она уже закрыта.
+    const closeGreeting = vi.fn(() => {
+      greetingOpen = false;
+    });
+    const help = panel(false);
+    const support = panel(false);
+    bindSceneInput({
+      canvas: makeCanvas(),
+      camera: {},
+      clock: { paused: false, stepScale: () => {} },
+      flight: { isLocked: false, requestLook: vi.fn() },
+      travel: { isActive: false, cancel: vi.fn() },
+      tour: { isActive: false, cancel: vi.fn() },
+      orbit,
+      labels: { isEnabled: () => false, setEnabled: () => {}, highlightedId: null },
+      bodyList: { setActive: vi.fn(), toggle: vi.fn() },
+      help,
+      support,
+      targets: [],
+      travelTo: () => {},
+      cycleSizePreset: () => {},
+      toggleSky: () => {},
+      toggleAimLock: () => {},
+      takeSnapshot: () => {},
+      scenarios: { toggle: () => {} },
+      events: { toggle: () => {} },
+      closeGreeting,
+      greetingOpen: () => greetingOpen,
+      clearSelection: vi.fn(),
+    } as unknown as SceneInputOptions);
+
+    press('Escape');
+    press('Escape', true);
+
+    expect(closeGreeting).toHaveBeenCalledTimes(1);
+    expect(orbit.release, 'автоповтор взял рули').not.toHaveBeenCalled();
+  });
+
+  it('у закрытых диалогов автоповтор Esc не берёт рули заново', () => {
+    const { orbit } = mount();
+
+    press('Escape'); // Первое нажатие - рули взяты.
+    press('Escape', true); // Повторы того же нажатия - не новые.
+
+    expect(orbit.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('после отпускания новое нажатие Esc по-прежнему снимает орбитальный режим', () => {
+    const { help, orbit } = mount({ helpOpen: true });
+
+    press('Escape'); // Закрыла справку, орбиту оставила.
+    press('Escape', true); // Удержание - ничего не меняет.
+    expect(orbit.release).not.toHaveBeenCalled();
+
+    press('Escape'); // Человек отпустил и нажал снова - это новое нажатие.
+
+    expect(help.isOpen).toBe(false);
+    expect(orbit.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('клавиша полёта снимает орбитальный режим ровно однажды за удержание', () => {
+    // Клавиша полёта не закрывает диалог, поэтому её первое нажатие рули
+    // берёт; но и автоповтор удержанной клавиши не должен брать их заново.
+    const { orbit } = mount();
+
+    press('KeyW');
+    press('KeyW', true);
+
+    expect(orbit.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('автоповтор клавиш скорости времени сохранён', () => {
+    // Шаг скорости - единственное, что удерживают осмысленно: повтор обязан
+    // проходить и после того, как проверка флага переехала перед блоком «взял рули».
+    const { clock } = mount();
+
+    press('Comma', true);
+    press('Period', true);
+
+    expect(clock.stepScale).toHaveBeenCalledWith(-1);
+    expect(clock.stepScale).toHaveBeenCalledWith(1);
   });
 });
