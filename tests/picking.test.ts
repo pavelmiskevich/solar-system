@@ -52,13 +52,15 @@ describe('выбор тела под курсором', () => {
 
   it('спутник на диске планеты выбирается, если курсор ближе к нему', () => {
     // Ио на фоне Юпитера: вот ради чего точка вообще может побеждать диск.
-    // Курсор наведён на спутник, а не на середину планеты.
+    // Курсор наведён на спутник, а не на середину планеты. Орбита Ио - 5.9 R_J
+    // перед Юпитером (при камере в 20 R_J это ~0.705 дистанции; прежнее 0.97
+    // ставило спутник на 0.82 R_J от центра, то есть внутрь самой планеты).
     const distance = 71492 * 20;
     const jupiter = body('jupiter', [0, 0, -distance], 71492);
-    const io = body('io', [40000, 0, -distance * 0.97], 1821.6);
+    const io = body('io', [40000, 0, -distance * 0.705], 1821.6);
 
     const camera_ = camera();
-    const point = new Vector3(40000, 0, -distance * 0.97).project(camera_);
+    const point = new Vector3(40000, 0, -distance * 0.705).project(camera_);
     const x = (point.x * 0.5 + 0.5) * WIDTH;
     const y = (0.5 - point.y * 0.5) * HEIGHT;
 
@@ -160,5 +162,108 @@ describe('попадание по видимому краю тела', () => {
     const hit = pickBody(20, 20, [earth], closeCamera(), CLOSE_WIDTH, CLOSE_HEIGHT);
 
     expect(hit?.candidate.id).toBe('earth');
+  });
+
+  it('щелчок в 500 пикселях от центра Земли в 1.5 радиуса попадает по ней', () => {
+    // Точка (140, 300) из задачи #256: луч через неё проходит через Землю на
+    // 0.983 её радиуса, то есть сквозь планету. Перевод касательной в пиксели
+    // дугой давал радиус выбора 456 пикселей против честных 515, и точка
+    // попадала в разрыв: подсветки нет, щелчок захватывает мышь.
+    const earth = body('earth', [0, 0, -EARTH * 1.5], EARTH);
+
+    const hit = pickBody(140, 300, [earth], closeCamera(), CLOSE_WIDTH, CLOSE_HEIGHT);
+
+    expect(hit?.candidate.id).toBe('earth');
+  });
+
+  it('щелчок в 440 пикселях от центра Земли в 1.5 радиуса попадает по ней', () => {
+    // Контрольная точка (200, 300) из той же задачи - она попадала и раньше.
+    const earth = body('earth', [0, 0, -EARTH * 1.5], EARTH);
+
+    const hit = pickBody(200, 300, [earth], closeCamera(), CLOSE_WIDTH, CLOSE_HEIGHT);
+
+    expect(hit?.candidate.id).toBe('earth');
+  });
+
+  it('точка в 530 пикселях от центра Земли в 1.5 радиуса лежит за диском', () => {
+    // Контрольная точка (110, 300): луч проходит в 1.015 радиуса от центра,
+    // за касательной. Исправление не должно захватывать и небо вокруг шара.
+    const earth = body('earth', [0, 0, -EARTH * 1.5], EARTH);
+
+    const hit = pickBody(110, 300, [earth], closeCamera(), CLOSE_WIDTH, CLOSE_HEIGHT);
+
+    expect(hit).toBeNull();
+  });
+
+  it('вне оптической оси луч попадает и в дальний край наклонного диска', () => {
+    // Земля в 3 радиуса под 25° к оси взгляда. Её центр проецируется в 909
+    // пикселей, а видимый диск - уже не круг, а эллипс: ближний к середине
+    // кадра край в 213 пикселях от центра, дальний - в 297. Круг радиуса
+    // касательной (212 пикселей) дальний край не накрывал, и точка
+    // (1160, 300) промахивалась, хотя луч идёт сквозь Землю на 0.88 радиуса.
+    const distance = EARTH * 3;
+    const tilt = (25 * Math.PI) / 180;
+    const earth = body('earth', [distance * Math.sin(tilt), 0, -distance * Math.cos(tilt)], EARTH);
+
+    const hit = pickBody(1160, 300, [earth], closeCamera(), CLOSE_WIDTH, CLOSE_HEIGHT);
+
+    expect(hit?.candidate.id).toBe('earth');
+  });
+
+  it('точка за дальним краем наклонного диска не выбирается', () => {
+    // Та же наклонная Земля, но (1225, 300) - за касательной: луч проходит в
+    // 1.047 радиуса от центра. За краем эллипса должно оставаться небо.
+    const distance = EARTH * 3;
+    const tilt = (25 * Math.PI) / 180;
+    const earth = body('earth', [distance * Math.sin(tilt), 0, -distance * Math.cos(tilt)], EARTH);
+
+    const hit = pickBody(1225, 300, [earth], closeCamera(), CLOSE_WIDTH, CLOSE_HEIGHT);
+
+    expect(hit).toBeNull();
+  });
+
+  it('нулевые размеры холста возвращают null без NaN', () => {
+    const earth = body('earth', [0, 0, -EARTH * 1.5], EARTH);
+
+    expect(pickBody(100, 100, [earth], closeCamera(), 0, CLOSE_HEIGHT)).toBeNull();
+    expect(pickBody(100, 100, [earth], closeCamera(), CLOSE_WIDTH, 0)).toBeNull();
+  });
+
+  it('пустой список кандидатов возвращает null без обращения к камере', () => {
+    expect(pickBody(100, 100, [], {} as PerspectiveCamera, CLOSE_WIDTH, CLOSE_HEIGHT)).toBeNull();
+  });
+
+  it('тело с центром за плоскостью камеры выбирается, если луч бьёт в его поверхность', () => {
+    // Центр Земли позади камеры (z = +0.05 R > 0), но камера снаружи шара
+    // (1.051 R от центра) и луч через нижний край кадра (0.966 R) бьёт в
+    // поверхность. Прежний отсев по projectToScreen(центр) терял планету целиком.
+    const earth = body('earth', [0, -EARTH * 1.05, EARTH * 0.05], EARTH);
+
+    const hit = pickBody(
+      CLOSE_WIDTH / 2,
+      CLOSE_HEIGHT - 20,
+      [earth],
+      closeCamera(),
+      CLOSE_WIDTH,
+      CLOSE_HEIGHT,
+    );
+
+    expect(hit?.candidate.id).toBe('earth');
+  });
+
+  it('из двух перекрывающихся дисков выбирается ближайший по точке входа луча', () => {
+    const far = body('far', [0, 0, -EARTH * 4], EARTH * 1.5);
+    const near = body('near', [0, 0, -EARTH * 2], EARTH * 0.5);
+
+    const hit = pickBody(
+      CLOSE_WIDTH / 2,
+      CLOSE_HEIGHT / 2,
+      [far, near],
+      closeCamera(),
+      CLOSE_WIDTH,
+      CLOSE_HEIGHT,
+    );
+
+    expect(hit?.candidate.id).toBe('near');
   });
 });
