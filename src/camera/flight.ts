@@ -79,6 +79,9 @@ export class FlightControls {
   private readonly forward = new Vector3();
   private readonly right = new Vector3();
   private readonly desired = new Vector3();
+  /** Направление на цель и его проекция на экваториальную плоскость - наведение. */
+  private readonly aimDir = new Vector3();
+  private readonly aimFlat = new Vector3();
 
   constructor(
     private readonly domElement: HTMLElement,
@@ -102,10 +105,10 @@ export class FlightControls {
     this.velocity.set(0, 0, 0);
     this.snapCruiseSpeed = true;
 
-    const dir = new Vector3().subVectors(target, position).normalize();
+    const dir = this.aimDir.subVectors(target, position).normalize();
     this.targetPitch = Math.asin(clamp(dir.dot(this.up), -1, 1));
     // Рыскание считаем в плоскости, перпендикулярной вертикали.
-    const flat = new Vector3().copy(dir).addScaledVector(this.up, -dir.dot(this.up));
+    const flat = this.aimFlat.copy(dir).addScaledVector(this.up, -dir.dot(this.up));
     this.targetYaw = flat.lengthSq() > 1e-12 ? Math.atan2(-flat.x, -flat.z) : this.targetYaw;
     this.yaw = this.targetYaw;
     this.pitch = this.targetPitch;
@@ -132,13 +135,13 @@ export class FlightControls {
    * кадре обнулял бы там инерцию и крейсерскую скорость.
    */
   aimAt(target: Vector3): void {
-    const dir = new Vector3().subVectors(target, this.worldPosition);
+    const dir = this.aimDir.subVectors(target, this.worldPosition);
     if (dir.lengthSq() < 1e-12) return;
     dir.normalize();
 
     this.targetPitch = clamp(Math.asin(clamp(dir.dot(this.up), -1, 1)), -1.5533, 1.5533);
 
-    const flat = new Vector3().copy(dir).addScaledVector(this.up, -dir.dot(this.up));
+    const flat = this.aimFlat.copy(dir).addScaledVector(this.up, -dir.dot(this.up));
     if (flat.lengthSq() > 1e-12) this.targetYaw = Math.atan2(-flat.x, -flat.z);
   }
 
@@ -264,7 +267,12 @@ export class FlightControls {
    * произошло, полёту неоткуда - он не знает, где какое тело.
    */
   requestLook(): void {
-    if (!this.locked) void this.domElement.requestPointerLock();
+    if (this.locked) return;
+    // Chromium отказывает в новом захвате около секунды после снятого Esc
+    // и отвечает на отказ отклонённым промисом. Отказ - обычное дело при
+    // быстром повторном щелчке, ему место в молчании, а не в unhandled
+    // rejection на консоли (#281).
+    this.domElement.requestPointerLock()?.catch(() => undefined);
   }
 
   private attach(): void {

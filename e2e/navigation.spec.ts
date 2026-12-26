@@ -141,6 +141,28 @@ test.describe('перелёты', () => {
     expect(await page.evaluate(() => window.sim.travel.targetId)).toBe('mercury');
   });
 
+  test('клик по пустому небу в углу кадра никуда не уводит', async ({ page }) => {
+    const errors = await openScene(page);
+
+    // Скрытые подписи лежат стопкой в левом верхнем углу кадра: transform у них
+    // не выставлен, и они стоят там, где `left: 0; top: 0`. Прозрачность узла с
+    // пути курсора не убирает, поэтому угол отвечал перелётом к комете Галлея -
+    // последнему из скрытых в порядке раскладки (#280).
+    const corner = { x: 20, y: 10 };
+
+    await page.mouse.move(corner.x, corner.y);
+    await waitForFrames(page, 2);
+    expect(await page.evaluate(() => window.sim.labels.highlightedId)).toBeNull();
+
+    await page.mouse.click(corner.x, corner.y);
+    await waitForFrames(page, 2);
+
+    expect(await page.evaluate(() => window.sim.travel.isActive)).toBe(false);
+    expect(await page.evaluate(() => window.sim.travel.targetId)).toBeNull();
+
+    expectNoErrors(errors);
+  });
+
   test('клавиша движения прерывает перелёт', async ({ page }) => {
     await openScene(page);
 
@@ -230,7 +252,11 @@ test.describe('перелёты', () => {
       await page.mouse.move(box.x + box.width / 2 + (box.width / 3) * (i / 6), box.y + box.height / 2);
     }
     await page.mouse.up();
-    await page.waitForTimeout(1500);
+    // Инерция вращения и сглаживание взгляда укладываются в полтора секунды
+    // модельного времени. Ждать надо кадров, а не настенного времени: шаг
+    // кадра ограничен сверху, и на медленном раннере за ту же паузу затухание
+    // проходит не целиком - проверка ловила бы ещё движущуюся камеру (#305).
+    await waitForFrames(page, 90);
 
     const after = await page.evaluate(() => {
       const body = window.sim.system.find('saturn');

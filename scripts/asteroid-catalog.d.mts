@@ -3,6 +3,9 @@
 
 export const REQUIRED_COLUMNS: readonly string[];
 export const A_MAX: number;
+export const MAX_ECCENTRICITY_BYTE: number;
+
+export function eccentricityToByte(e: number): number;
 
 export interface Body {
   name: string;
@@ -35,8 +38,8 @@ export interface Dropped {
 }
 
 export function parseBodies(
-  fields: readonly string[],
-  records: readonly (readonly unknown[])[],
+  fields: readonly string[] | undefined,
+  records: readonly (readonly unknown[])[] | null | undefined,
 ): { bodies: Body[]; dropped: Dropped };
 
 export function toCommonEpoch(bodies: Body[]): { epoch: number; shifted: number; bodies: Body[] };

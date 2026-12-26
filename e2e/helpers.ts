@@ -264,44 +264,40 @@ export async function distanceInRadii(page: Page, id: string): Promise<number> {
  * несколько замеров подряд отличаются меньше чем на процент.
  */
 export async function waitForStableExposure(page: Page, timeout = 40_000): Promise<number> {
-  return page.evaluate(
-    async (limit) => {
-      /**
-       * Замеры разносим во времени. Сравнивать соседние кадры бессмысленно:
-       * при постоянной времени 1.5 с и шестидесяти кадрах в секунду шаг за
-       * кадр составляет около процента, то есть попадает в любой разумный
-       * порог «не меняется» - и разгар адаптации не отличить от покоя.
-       * За четверть секунды шаг составляет уже полтора десятка процентов,
-       * и разница видна безошибочно.
-       */
-      const SAMPLE_MS = 250;
-      const STABLE_SAMPLES = 6;
-      const TOLERANCE = 0.005;
+  /**
+   * Замеры разносят не таймер, а кадры. Сравнивать соседние кадры
+   * бессмысленно: при постоянной времени 1.5 с и шестидесяти кадрах в секунду
+   * шаг за кадр составляет около процента, то есть попадает в любой разумный
+   * порог «не меняется». Через пятнадцать кадров шаг - полтора десятка
+   * процентов, разница видна безошибочно.
+   *
+   * Настенный таймер на четверть секунды тут означал бы, что зависший растер
+   * обманывает ожидание: все замеры видят одно и то же застывшее значение,
+   * и стабильность объявляется посреди адаптации (#305). Кадры так не
+   * обманешь: если их нет, waitForFrames честно ждёт или падает.
+   */
+  const SAMPLE_FRAMES = 15;
+  const STABLE_SAMPLES = 6;
+  const TOLERANCE = 0.005;
 
-      const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-      const read = () => window.sim.exposure.value as number;
+  const samples: number[] = [];
+  const deadline = Date.now() + timeout;
 
-      const window_: number[] = [];
-      const deadline = Date.now() + limit;
+  while (Date.now() < deadline) {
+    await waitForFrames(page, SAMPLE_FRAMES);
+    samples.push(await page.evaluate(() => window.sim.exposure.value as number));
+    if (samples.length > STABLE_SAMPLES) samples.shift();
 
-      while (Date.now() < deadline) {
-        await sleep(SAMPLE_MS);
-        window_.push(read());
-        if (window_.length > STABLE_SAMPLES) window_.shift();
+    if (samples.length === STABLE_SAMPLES) {
+      const lo = Math.min(...samples);
+      const hi = Math.max(...samples);
+      if (hi - lo <= lo * TOLERANCE) return hi;
+    }
+  }
 
-        if (window_.length === STABLE_SAMPLES) {
-          const lo = Math.min(...window_);
-          const hi = Math.max(...window_);
-          if (hi - lo <= lo * TOLERANCE) return hi;
-        }
-      }
-
-      // Не устоялось за отведённое время - отдаём последнее значение, чтобы
-      // тест упал на осмысленной проверке, а не на таймауте помощника.
-      return read();
-    },
-    timeout,
-  );
+  // Не устоялось за отведённое время - отдаём последнее значение, чтобы
+  // тест упал на осмысленной проверке, а не на таймауте помощника.
+  return page.evaluate(() => window.sim.exposure.value as number);
 }
 
 /** Дождаться конца перелёта. */

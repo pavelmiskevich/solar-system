@@ -59,10 +59,11 @@ function focusables(within: HTMLElement): HTMLElement[] {
  * шумом, а диктор и так прочтёт заголовок. Tab ходит по кругу внутри.
  *
  * При закрытии фокус возвращается туда, где был до открытия. Открыли
- * кнопкой - на кнопку. Открыли клавишей H или справка открылась сама на
- * старте - фокуса не было, и после закрытия его нет. Иначе пробел, которым
- * сразу после Esc поднимаются над плоскостью, нажимал бы кнопку «Справка» и
- * открывал её снова.
+ * кнопкой - на кнопку. Открыли клавишей H из соседней панели или справка
+ * открылась сама на старте - своего триггера нет, и фокус уходит в начало
+ * страницы: в невидимом узле ему оставаться нельзя, а на чужую кнопку его
+ * ставить нельзя - иначе пробел, которым сразу после Esc поднимаются над
+ * плоскостью, нажимал бы кнопку «Справка» и открывал её снова.
  */
 export class DialogFocus {
   private returnTo: HTMLElement | null = null;
@@ -85,7 +86,13 @@ export class DialogFocus {
   opened(): void {
     const active = document.activeElement;
     this.returnTo =
-      active instanceof HTMLElement && active !== document.body && !this.root.contains(active)
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      !this.root.contains(active) &&
+      // Карточка соседней панели: диалоги переключили с клавиатуры («Поддержать»
+      // → H), и соседка сейчас закроется, став инертной. Возвращать фокус на неё
+      // нельзя - она уже не примет (#296).
+      !active.closest('[role="dialog"]')
         ? active
         : null;
     this.card.focus({ preventScroll: true });
@@ -102,7 +109,10 @@ export class DialogFocus {
     // Фокус уже ушёл - в соседнюю карточку, которая и закрыла эту, или
     // щелчком в сцену. Возвращать его оттуда не надо.
     if (!(active instanceof HTMLElement) || !this.root.contains(active)) return;
-    if (target?.isConnected) target.focus({ preventScroll: true });
+    // Инертный элемент фокус не принимает: focus() прошёл бы молча, и он остался
+    // бы в закрытой панели, а следующий Tab стартовал бы из ниоткуда. Тогда - в
+    // начало страницы (#296).
+    if (target?.isConnected && !target.closest('[inert]')) target.focus({ preventScroll: true });
     else focusPageStart();
   }
 

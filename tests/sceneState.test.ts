@@ -60,6 +60,38 @@ describe('состояние сцены в адресе', () => {
     }
   });
 
+  it('наблюдатель на планете доезжает до адреса вместе со своим хозяином', () => {
+    const state = {
+      jd: JD_2032,
+      timeScale: TIME_SCALES[9]!,
+      paused: true,
+      view: {
+        kind: 'free',
+        position: [778500000.4, 12000.5, -34567.25] as [number, number, number],
+        yaw: 12.5,
+        pitch: 86.34,
+        host: 'jupiter',
+      },
+    } as const;
+
+    const decoded = decodeSceneState(encodeSceneState(state));
+
+    // Без хозяина ссылка вернула бы ровно тот дефект, из-за которого
+    // наблюдателя уносит с планеты: камера встала бы на место и осталась.
+    if (decoded.view?.kind !== 'free') throw new Error('вид наблюдателя не разобран');
+    expect(decoded.view.host).toBe('jupiter');
+    expect(decoded.view.position[0]).toBeCloseTo(778500000.4, 0);
+  });
+
+  it('хозяин из ссылки сверяется со списком тел: незнакомый - вид без него', () => {
+    const decoded = decodeSceneState(
+      'd=2032-06-01T12:00:00Z&x=0&y=0&z=0&yaw=0&pitch=0&host=proxima-b',
+    );
+
+    if (decoded.view?.kind !== 'free') throw new Error('свободный вид не разобран');
+    expect(decoded.view.host).toBeUndefined();
+  });
+
   it('адрес читается глазами: в нём дата, тело и углы, а не набор знаков', () => {
     const search = encodeSceneState({
       jd: JD_2032,
@@ -150,6 +182,19 @@ describe('состояние сцены в адресе', () => {
     expect(decodeSceneState('?greeting=<script>').greeting).toBeUndefined();
     expect(decodeSceneState('?greeting=PRIMER').greeting).toBe('primer');
     expect(decodeSceneState('?greeting=no-such&p=1').paused).toBe(true);
+  });
+
+  it('пределы расстояния в ссылке совпадают с пределами камеры', () => {
+    // Камера отпускает привязку к телу дальше тысячи его радиусов и выталкивает
+    // ближе 1,15 на это число. Распакованная камера уезжает в сцену как есть,
+    // поэтому ссылка «/?b=sun&r=1500» теряла привязку и орбиту на первом же
+    // кадре: границы разбора обязаны лежать внутри тех же чисел.
+    expect(decodeSceneState('?b=sun&r=1500').view).toMatchObject({ kind: 'body', radii: 1000 });
+    expect(decodeSceneState('?b=mars&r=1e9').view).toMatchObject({ radii: 1000 });
+    expect(decodeSceneState('?b=mars&r=1.05').view).toMatchObject({ radii: 1.15 });
+    expect(decodeSceneState('?b=mars&r=1e-9').view).toMatchObject({ radii: 1.15 });
+    // Внутри пределов число не трогается.
+    expect(decodeSceneState('?b=mars&r=999.5').view).toMatchObject({ radii: 999.5 });
   });
 });
 

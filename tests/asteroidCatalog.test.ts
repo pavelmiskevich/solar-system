@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { REQUIRED_COLUMNS, parseBodies, toCommonEpoch } from '../scripts/asteroid-catalog.mjs';
+import {
+  MAX_ECCENTRICITY_BYTE,
+  REQUIRED_COLUMNS,
+  eccentricityToByte,
+  parseBodies,
+  toCommonEpoch,
+} from '../scripts/asteroid-catalog.mjs';
 
 /**
  * Разбор ответа базы малых тел.
@@ -185,5 +191,35 @@ describe('приведение к общей эпохе', () => {
 
   it('не выдумывает эпоху, когда тел нет', () => {
     expect(() => toCommonEpoch([])).toThrow();
+  });
+});
+
+describe('пустой ответ и предел упаковки', () => {
+  it('ответ без поля data - это ноль тел, а не падение внутри разбора', () => {
+    // Так выглядит население, по которому JPL вернул 0 строк: поля `data` нет.
+    const { bodies, dropped } = parseBodies(FIELDS, null);
+
+    expect(bodies).toEqual([]);
+    expect(dropped.total).toBe(0);
+  });
+
+  it('ответ без колонок называет их, а не падает на строках', () => {
+    expect(() => parseBodies(undefined, [])).toThrow(/В ответе нет колонок/);
+  });
+
+  it('пустой ответ без колонок говорит о пустом населении, а не только о колонках', () => {
+    // JPL опускает и `fields`, и `data`, когда строк ноль: колонок нет потому,
+    // что нет населения, и сообщение должно называть эту причину.
+    expect(() => parseBodies(undefined, [])).toThrow(/население пустое/);
+  });
+
+  it('эксцентриситет не квантуется в 255: это ровно 1.0 и деление на ноль', () => {
+    // Байт 255 при разборе даёт e = 1, а при M = 0 - деление на ноль в solveKepler.
+    // Так квантовало раньше: 0.99804 * 255 = 254.5, Math.round даёт 255.
+    expect(Math.round(0.99804 * 255)).toBe(255);
+    expect(eccentricityToByte(0.99804)).toBe(MAX_ECCENTRICITY_BYTE);
+    expect(eccentricityToByte(1)).toBe(MAX_ECCENTRICITY_BYTE);
+    expect(eccentricityToByte(0)).toBe(0);
+    expect(MAX_ECCENTRICITY_BYTE / 255).toBeLessThan(1);
   });
 });

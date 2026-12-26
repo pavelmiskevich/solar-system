@@ -161,15 +161,23 @@ export class EventList {
 
     if (!this.events) this.showLoading();
     const request = ++this.request;
-    void this.load().then((events) => {
-      // Показывается любой ответ новее того, что на экране, а не только
-      // ответ на последний запрос: если запросы идут чаще, чем поиск
-      // успевает отвечать, иначе список не обновился бы никогда.
-      if (request < this.shownRequest) return;
-      this.shownRequest = request;
-      this.events = events;
-      this.render(events);
-    });
+    void this.load().then(
+      (events) => {
+        // Показывается любой ответ новее того, что на экране, а не только
+        // ответ на последний запрос: если запросы идут чаще, чем поиск
+        // успевает отвечать, иначе список не обновился бы никогда.
+        if (request < this.shownRequest) return;
+        this.shownRequest = request;
+        this.events = events;
+        this.render(events);
+      },
+      () => {
+        // Упавший поиск - не результат: отпускаем место, чтобы следующее
+        // открытие или перестановка даты попробовали снова. Строки «ищу»
+        // остаются: они честнее пустого списка.
+        this.filled = false;
+      },
+    );
   }
 
   /**

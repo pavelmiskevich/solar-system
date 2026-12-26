@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ALL_BODIES, PLANETS } from '../src/data/bodies';
-import { kindOf, listOrder } from '../src/data/targets';
+import { TargetIndex, kindOf, listOrder, type Target } from '../src/data/targets';
 
 describe('порядок тел в списке', () => {
   it('соответствует прежнему перечислению вручную', () => {
@@ -110,5 +110,33 @@ describe('род тела', () => {
 
   it('не спотыкается о незнакомый идентификатор', () => {
     expect(kindOf('нет такого тела')).toBe('планета');
+  });
+});
+
+describe('таблица целей', () => {
+  function target(id: string): Target {
+    return {
+      id,
+      name: id,
+      kind: 'планета',
+      color: 0x00ff00,
+      worldPosition: { x: 0, y: 0, z: 0 } as Target['worldPosition'],
+      renderPosition: { x: 0, y: 0, z: 0 } as Target['renderPosition'],
+      radius: 1,
+      isDrawn: () => true,
+    };
+  }
+
+  it('находит цель по идентификатору, а не перебором', () => {
+    const index = new TargetIndex([target('sun'), target('earth'), target('moon')]);
+
+    expect(index.find('earth')?.id).toBe('earth');
+    expect(index.find('нет такого тела')).toBeUndefined();
+  });
+
+  it('хранит цели в порядке регистрации', () => {
+    const index = new TargetIndex([target('sun'), target('earth'), target('moon')]);
+
+    expect(index.all.map((t) => t.id)).toEqual(['sun', 'earth', 'moon']);
   });
 });

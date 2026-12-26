@@ -209,13 +209,15 @@ export class HelpPanel {
 
     // Управление временем собрано в одном месте: сперва дата, под ней
     // скорость её течения. Порядок тот же, что в вопросе зрителя:
-    // сначала «когда», потом «как быстро».
+    // сначала «когда», потом «как быстро». Это виджеты на всю колонку, а не
+    // строки «клавиши | пояснение»: в сетке `.help-row` они сжимались в
+    // первую колонку (см. `.help-widget` в index.html).
     this.dateRow = document.createElement('div');
-    this.dateRow.className = 'help-row';
+    this.dateRow.className = 'help-widget';
     this.dateRow.id = 'date-panel-container';
 
     this.sliderRow = document.createElement('div');
-    this.sliderRow.className = 'help-row';
+    this.sliderRow.className = 'help-widget';
     this.sliderRow.id = 'time-slider-container';
 
     // Две вещи, которые невозможно вывести из клавиш, но без которых сцена

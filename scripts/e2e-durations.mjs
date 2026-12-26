@@ -71,9 +71,17 @@ const measured = new Map();
 try {
   for (const run of runs) {
     const dir = path.join(tmp, run);
-    execFileSync('gh', ['run', 'download', run, '--pattern', 'e2e-results-*', '--dir', dir], {
-      stdio: 'inherit',
-    });
+    try {
+      execFileSync('gh', ['run', 'download', run, '--pattern', 'e2e-results-*', '--dir', dir], {
+        stdio: 'inherit',
+      });
+    } catch {
+      // Нет артефактов по шаблону — gh уходит с ненулевым кодом: это пустой
+      // прогон, а не причина ронять скачивание остальных. Предупреждение
+      // раньше было недостижимо — до него не доходило.
+      console.error(`В прогоне ${run} нет отчётов e2e-results-*`);
+      continue;
+    }
     const perRun = new Map();
     for (const file of jsonFiles(dir)) {
       for (const [spec, seconds] of secondsByFile(JSON.parse(readFileSync(file, 'utf8')))) {

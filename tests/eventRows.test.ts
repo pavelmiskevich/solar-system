@@ -129,7 +129,9 @@ describe('ближайшие события', () => {
     // Начало окна задаёт сетку поиска. Узкое окно вокруг затмения даёт
     // немного другой момент максимума, поэтому повторяем выборку из #260.
     const rows = upcomingEvents(jd('2030-01-01T00:00:00Z'));
-    const row = rows.find((item) => item.id === 'solar-eclipse-2031-11-14T21');
+    // Ключ строки с #295 включает участников: у солнечного затмения это
+    // Луна и Земля.
+    const row = rows.find((item) => item.id === 'solar-eclipse-moon-earth-2031-11-14T21');
     expect(row?.title).toBe('Полное солнечное затмение');
   });
 
@@ -324,6 +326,43 @@ describe('затмения у других планет в списке', () => 
   it('ключи строк различаются у двух теней в один и тот же час', () => {
     const europa = { ...ioShadow, bodies: ['europa', 'jupiter'] };
     expect(describeEvent(ioShadow).id).not.toBe(describeEvent(europa).id);
+  });
+});
+
+/*
+ * Ключ строки списка событий земного неба (#295).
+ *
+ * visibleRows оставляет из строк с одним ключом первую: так у Ио следующая
+ * тень встаёт на место прошедшей без нового поиска. Значит два разных события
+ * с одним ключом показываются одной строкой - второе исчезает. Час UTC пары
+ * тел не различает, и тела обязаны стоять в ключе.
+ */
+describe('ключ строки различает события одного часа', () => {
+  const at = jd('2026-02-21T05:20:00Z');
+
+  /**
+   * Два сближения разных пар, уложившиеся в один час UTC. Проверка смотрит на
+   * ключи, а не на небо: взятые планеты в этот момент могли бы и не сблизиться.
+   */
+  const twoConjunctions = () => [
+    describeEvent({ kind: 'conjunction', jd: at, bodies: ['venus', 'saturn'], value: 0.4 }),
+    describeEvent({
+      kind: 'conjunction',
+      jd: at + 20 / 1440,
+      bodies: ['jupiter', 'mars'],
+      value: 0.6,
+    }),
+  ];
+
+  it('у двух сближений разных пар разные id и key', () => {
+    const [first, second] = twoConjunctions();
+
+    expect(first!.id).not.toBe(second!.id);
+    expect(first!.key).not.toBe(second!.key);
+  });
+
+  it('оба сближения остаются в списке, а не сливаются в одну строку', () => {
+    expect(visibleRows(twoConjunctions(), at)).toHaveLength(2);
   });
 });
 

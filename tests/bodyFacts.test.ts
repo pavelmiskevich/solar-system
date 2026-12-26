@@ -35,6 +35,13 @@ describe('bodyFacts', () => {
     expect(facts('venus').axialTiltDeg).toBeCloseTo(177.36, 0);
   });
 
+  it('полюс вращения кометы Галлеи стоит перпендикулярно эклиптике', () => {
+    // Ядро кометы вращается сложно, и полюс у неё условный — взят
+    // перпендикулярно эклиптике. Значит, наклон в карточке равен наклонению
+    // орбиты Галлеи к эклиптике, а не углу полюса экватора Земли.
+    expect(facts('halley').axialTiltDeg).toBeCloseTo(162.2, 1);
+  });
+
   it('обратное вращение Венеры и Урана даёт отрицательный период', () => {
     expect(facts('venus').rotationPeriodDays).toBeLessThan(0);
     expect(facts('uranus').rotationPeriodDays).toBeLessThan(0);

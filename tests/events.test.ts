@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 import { dateFromJulianDay, julianDayFromDate } from '../src/core/units';
 import {
@@ -6,6 +6,7 @@ import {
   findMinima,
   findRoots,
   lunarEclipses,
+  nearestChunk,
   oppositions,
   PARADE_LIMITS,
   arcSpan,
@@ -52,14 +53,14 @@ const minutesFrom = (value: number, reference: string) =>
   Math.abs(value - jd(reference)) * 24 * 60;
 
 describe('поиск минимумов и нулей', () => {
-  it('находит минимум параболы и уточняет его до часа', () => {
+  it('находит минимум параболы и уточняет его до минуты', () => {
     // Вершина в 10.3: грубый перебор с шагом в сутки её не видит, уточнение
-    // обязано довести до часа. Точнее часа не спрашиваем - на этом уточнение
-    // и останавливается, потому что тоньше модель положений всё равно не знает.
+    // обязано довести до минуты. Грубее нельзя: фазу затмения решает сравнение
+    // с порогом, и полчаса ошибки переводят полное затмение в частное (#295).
     const found = findMinima((x) => (x - 10.3) * (x - 10.3), 0, 20, 1);
 
     expect(found).toHaveLength(1);
-    expect(Math.abs(found[0]! - 10.3)).toBeLessThan(1 / 24);
+    expect(Math.abs(found[0]! - 10.3)).toBeLessThan(1 / 1440);
   });
 
   it('не выдумывает минимум там, где функция только растёт', () => {
@@ -140,6 +141,21 @@ describe('поиск минимумов и нулей', () => {
 
     expect(found).toHaveLength(1);
     expect(found[0]!).toBeCloseTo(19.6, 1);
+  });
+
+  it('у разрыва возвращается лучшая измеренная точка, а не середина интервала', () => {
+    // Отсечка видимости по элонгации - разрыв: за минуту дуга парада прыгает с
+    // 44° до «никак». Уточнение стекается к такому краю, как к всякому краю
+    // области допустимого, и последний интервал висит над обрывом: его середина
+    // с шансом около половины попадает на худшую сторону, где значения нет
+    // вовсе. Возвращать надо лучшую из точек, замеренных при сужении (#294).
+    const cliff = 1.6075;
+    const f = (x: number) => (x < cliff ? 50 - x * 0.3 : 360);
+
+    const found = findMinima(f, -2, 2, 1, 0.25);
+
+    expect(found).toHaveLength(1);
+    expect(found[0]!, `значение в точке: ${f(found[0]!)}`).toBeLessThan(cliff);
   });
 
   it('корень ровно в узле перебора находится один раз', () => {
@@ -509,6 +525,17 @@ describe('кольца Сатурна', () => {
  */
 const THIRTY_YEARS_BUDGET_MS = 30_000;
 
+/**
+ * Просмотр тридцати лет на весь файл один: он дорог, а утверждений на нём три.
+ *
+ * Прогоны внутри файла идут последовательно, поэтому вторая и третья проверки
+ * получают тот же список из кэша мгновенно.
+ */
+let thirtyYears: ReturnType<typeof planetParades> | null = null;
+
+const paradesOverThirtyYears = () =>
+  (thirtyYears ??= planetParades(jd('2020-01-01T00:00:00Z'), jd('2050-01-01T00:00:00Z')));
+
 describe('парады планет', () => {
   it('находит редчайшее соединение пяти планет в сентябре 2040 года', () => {
     const found = planetParades(jd('2040-01-01T00:00:00Z'), jd('2041-01-01T00:00:00Z'));
@@ -531,13 +558,163 @@ describe('парады планет', () => {
     // Пять ярких планет действительно собираются редко. Число сторожит
     // пределы: расширение дуги сделает парадом то, что им не является, и
     // тогда их станет вдесятеро больше.
-    const found = planetParades(jd('2020-01-01T00:00:00Z'), jd('2050-01-01T00:00:00Z'));
+    const found = paradesOverThirtyYears();
 
     expect(found.filter((event) => event.bodies.length === 5)).toHaveLength(2);
   }, THIRTY_YEARS_BUDGET_MS);
 
+  it('состав списка не зависит от начала окна', () => {
+    // Минимум дуги стекается к краю области допустимого - к границе
+    // видимости в 15° от Солнца. Таким был «пятёрка» 10 октября 2042 года:
+    // дуга входила в предел только на часы, когда Меркурий выползал из
+    // лучей, и её наличие в списке зависело от того, с какой минуты
+    // началось окно (#295). Окна со сдвигами начала обязаны давать один и
+    // тот же состав событий.
+    const base = jd('2042-01-01T00:00:00Z');
+    const lists = [0, 0.11, 0.37, 1.37, 2.6, 7.9].map((shift) =>
+      planetParades(base + shift, base + shift + 365).map(
+        (event) => `${event.bodies.length}-${Math.round((event.jd - base) * 10) / 10}`,
+      ),
+    );
+
+    // Момент округлён до десятой суток: это с запасом перекрывает остаточную
+    // ошибку уточнения, но различает отдельные эпизоды, стоящие неделя к
+    // неделе. Пороговая пятёрка 10 октября здесь отсутствовала бы в любом
+    // окне, настоящая - 4 сентября - стоит во всех.
+    for (const list of lists) expect(list).toEqual(['5-246.2', '4-266']);
+  }, THIRTY_YEARS_BUDGET_MS);
+
+  it('настоящий парад не теряется, когда дуга уходит в край отрезка', () => {
+    // Минимум дуги нередко лежит на краю того времени, пока парад виден:
+    // планета сползает в лучи Солнца и теснит дугу до последней минуты перед
+    // отсечкой в 15°. В июле 2038 года четвёрка стояла больше двух недель при
+    // дуге 36° из предела 45°, но уточнённый момент попадал ровно на вечер
+    // распада. Любая проверка с фиксированным запасом в обе стороны от пика
+    // такой парад выбрасывает: пик стоит на самом краю (#294).
+    const from = jd('2038-07-01T00:00:00Z');
+    const peak = jd('2038-07-13T19:40:00Z');
+
+    for (const shift of [0, 0.11, 0.31, 0.47, 1.37, 2.6, 7.9]) {
+      const found = planetParades(from + shift, from + shift + 24);
+      const four = found.filter((event) => Math.abs(event.jd - peak) < 1);
+
+      expect(four, `сдвиг ${shift}`).toHaveLength(1);
+      expect(four[0]!.bodies).toHaveLength(4);
+      expect(four[0]!.value).toBeLessThan(PARADE_LIMITS[4]!);
+    }
+  });
+
+  it('пороговый шум не попадает в список ни при каком начале окна', () => {
+    // Пятёрка октября 2042 и четвёрка ноября 2043 существуют по 15-19 часов:
+    // последняя планета стоит ровно на границе видимости (у пятёрки Венера
+    // 15.0° при дуге 59.2° из 60, у четвёрки Сатурн 15.0° при 44.1° из 45).
+    // Собрание на один вечер, висящее на пороге, парадом называть нечестно, а
+    // раньше его наличие в списке зависело ещё и от начала окна (#294).
+    const cases: Array<[string, string, number, string]> = [
+      ['2042-10-01T00:00:00Z', '2042-10-10T23:37:00Z', 5, '2042'],
+      ['2043-11-15T00:00:00Z', '2043-11-30T06:55:00Z', 4, '2043'],
+    ];
+
+    for (const [fromIso, peakIso, count, label] of cases) {
+      const from = jd(fromIso);
+      const peak = jd(peakIso);
+
+      for (const shift of [0, 0.11, 0.31, 0.47, 1.37, 2.6, 7.9]) {
+        const found = planetParades(from + shift, from + shift + 24);
+        const noisy = found.filter(
+          (event) => Math.abs(event.jd - peak) < 1 && event.bodies.length === count,
+        );
+        expect(noisy, `${label} сдвиг ${shift}`).toHaveLength(0);
+      }
+    }
+  });
+
+  it('окно из issue сохраняет состав при любом его начале', () => {
+    // #294: на этих трёх окнах список менялся от сдвига начала на семь с
+    // небольшим часов. Теперь состав обязан быть одним и тем же - и по числу
+    // участников, и по моменту найденного события.
+    const cases: Array<[string, number, number[]]> = [
+      // Октябрь 2042: пятёрка держалась 15 часов при Венере ровно на 15.0° от
+      // Солнца. Собрание на один вечер парадом называть нечестно, поэтому в
+      // списке её нет ни при каком начале окна.
+      ['2042-10-01T00:00:00Z', 20, []],
+      // Июль 2038: четвёрка с дугой 36° из предела 45° стояла больше двух
+      // недель, и именно её поиск терял при сдвиге начала.
+      ['2038-07-01T00:00:00Z', 24, [4]],
+      // Ноябрь 2043: четвёрка на 19 часов при Сатурне на 15.0° - тот же шум у
+      // порога видимости. В списке остаётся тройка, видная и до неё.
+      ['2043-11-15T00:00:00Z', 24, [3]],
+    ];
+
+    for (const [fromIso, days, expected] of cases) {
+      const from = jd(fromIso);
+      const base = planetParades(from, from + days);
+
+      for (const shift of [0, 0.11, 0.31, 0.47, 1.37, 2.6, 7.9]) {
+        const found = planetParades(from + shift, from + shift + days);
+        const label = `${fromIso.slice(0, 10)} сдвиг ${shift}`;
+
+        expect(found.map((event) => event.bodies.length), label).toEqual(expected);
+
+        // И это тот же эпизод, а не другой его край: момент уточняется до
+        // минуты, поэтому разброс в четырнадцать минут говорит о другом корне.
+        for (let i = 0; i < found.length; i += 1) {
+          const drift = Math.abs(found[i]!.jd - base[i]!.jd);
+          expect(drift, `${label}, событие ${i}`).toBeLessThan(0.01);
+        }
+      }
+    }
+  });
+
+  it('число пятёрок на пятилетнем окне не зависит от его начала', () => {
+    // Третье наблюдение из #294: на окне 2040-2045 сдвиг начала на 0,31 сут
+    // менял число парадов пяти планет с двух на три. Третья - октябрьский шум
+    // 2042 года, настоящих пятёрок здесь ровно две. Три просмотра по пять лет
+    // стоят примерно столько же, сколько один тридцатилетний, - срок тот же.
+    const from = jd('2040-01-01T00:00:00Z');
+
+    for (const shift of [0, 0.31, 0.47]) {
+      const found = planetParades(from + shift, from + shift + 5 * 365.25);
+      const fives = found
+        .filter((event) => event.bodies.length === 5)
+        .map((event) => iso(event.jd).slice(0, 7));
+
+      expect(fives, `сдвиг ${shift}`).toEqual(['2040-09', '2042-09']);
+    }
+  }, THIRTY_YEARS_BUDGET_MS);
+
+  it('тридцатилетний список не теряет парады, стоявшие несколько суток', () => {
+    // Потеря, которую заметит зритель: собрание, видимое неделями, не мелькнёт
+    // и не исчезнет незаметно - его просто уберут из списка. Каждое из пяти
+    // стоит внутри предела больше суток, поэтому правило простоя их не
+    // задевает: в списке они обязаны быть (#294).
+    const expected: Array<[string, number]> = [
+      ['2036-06-13', 3],
+      ['2038-07-13', 4],
+      ['2045-01-10', 4],
+      ['2047-02-04', 4],
+      ['2049-09-21', 4],
+    ];
+
+    const found = paradesOverThirtyYears();
+
+    // Число сторожит определение: список не должен ни терять парады, ни
+    // набирать их молча. Их ровно столько же, сколько было до правки: два
+    // шумовых собрания у порога видимости из списка ушли, зато в нём
+    // появилась тройка конца ноября 2043 года, которую четвёрка-шум раньше
+    // заглушала схлопыванием.
+    expect(found).toHaveLength(45);
+
+    for (const [date, count] of expected) {
+      const hit = found.filter((event) => iso(event.jd).slice(0, 10) === date);
+
+      expect(hit, date).toHaveLength(1);
+      expect(hit[0]!.bodies, date).toHaveLength(count);
+    }
+  }, THIRTY_YEARS_BUDGET_MS);
+
   it('планета вплотную к Солнцу в парад не идёт', () => {
-    const found = planetParades(jd('2020-01-01T00:00:00Z'), jd('2050-01-01T00:00:00Z'));
+    const found = paradesOverThirtyYears();
 
     for (const event of found) {
       for (const id of event.bodies) {
@@ -781,5 +958,155 @@ describe('затмения у других планет', () => {
     }
     // Луна считается своими родами, солнечным и лунным затмением.
     expect(events.some((e) => e.bodies.includes('moon'))).toBe(false);
+  });
+});
+
+/*
+ * Стык 30-суточных кусков поиска (#295).
+ *
+ * nearestChunk ищет события каждого спутника независимо в кусках по
+ * SEASON_CHUNK_DAYS, а 30 суток не делятся на шаг перебора спутника: у
+ * соседних кусков разная фаза сетки. Уточнённый момент минимума известен с
+ * ошибкой до половины ширины интервала уточнения, и тень у самого стыка
+ * первый кусок относит за правый край, а второй - за левый: её нет ни там ни
+ * там. Если же обе оценки попадают в свои отрезки, в списке стоят две строки
+ * одной тени, уточнённые на минуты друг от друга.
+ */
+describe('стык 30-суточных кусков', () => {
+  const HOUR = 1 / 24;
+
+  /** Тени спутника, найденные так же, как их ищет findEvents: кусками. */
+  const chunked = (id: string, from: number, to: number) =>
+    nearestChunk((a, b) => satelliteShadows(id, a, b), from, to, () => true)
+      .filter((e) => e.bodies[0] === id)
+      .sort((x, y) => x.jd - y.jd);
+
+  /**
+   * Границу первого куска ставим ровно на момент истинного максимума: худший
+   * случай стыка и тот самый, что назван в #295.
+   */
+  let seams: { id: string; at: number; found: ReturnType<typeof chunked> }[] = [];
+
+  beforeAll(() => {
+    for (const id of ['io', 'europa', 'callisto', 'phobos']) {
+      const probe = satelliteShadows(id, jd('2026-03-01T00:00:00Z'), jd('2026-03-20T00:00:00Z'));
+      for (const event of probe.slice(0, 6)) {
+        const from = event.jd - SEASON_CHUNK_DAYS;
+        seams.push({ id, at: event.jd, found: chunked(id, from, from + COVER_DAYS - 5) });
+      }
+    }
+    expect(seams.length).toBeGreaterThan(0);
+  }, 120_000);
+
+  it('тень на границе куска не теряется', () => {
+    for (const { id, at, found } of seams) {
+      expect(found.some((e) => Math.abs(e.jd - at) < 2 / 24), `${id} ${iso(at)}`).toBe(true);
+    }
+  });
+
+  it('тень на границе куска не стоит в списке дважды', () => {
+    for (const { id, at, found } of seams) {
+      for (let i = 1; i < found.length; i++) {
+        // Соседние тени одного спутника разделены часами. Ближе часа - это одна
+        // и та же тень, которую два куска уточнили по-разному.
+        expect(found[i]!.jd - found[i - 1]!.jd, `${id} у ${iso(at)}`).toBeGreaterThan(HOUR);
+      }
+    }
+  });
+
+  it('общий поиск находит тень на стыке и не дублирует её', () => {
+    // Даты из #295 и дата того же дефекта на текущем коде: у Европы граница
+    // первого куска приходится ровно на тень 6 марта 2026 года.
+    for (const [id, start, at] of [
+      ['io', '2026-08-03T00:50:35.125Z', '2026-09-02T00:55:11Z'],
+      ['europa', '2026-02-04T01:51:07.077Z', '2026-03-06T01:51:07Z'],
+    ] as [string, string, string][]) {
+      const from = jd(start);
+      const near = (e: { jd: number }) => Math.abs(e.jd - jd(at)) < 2 / 24;
+      const found = findEvents(from, from + 180).filter(
+        (e) => e.kind === 'satellite-shadow' && e.bodies[0] === id,
+      );
+
+      // Без кусков тень находится всегда - только от кусков и зависит, найдётся
+      // ли она в общем поиске.
+      expect(satelliteShadows(id, from, from + 180).some(near), `${id} без кусков`).toBe(true);
+      expect(found.some(near), `${id} в общем поиске`).toBe(true);
+    }
+
+    for (const [id, start] of [
+      ['io', '2026-08-03T00:50:35.125Z'],
+      ['europa', '2026-08-04T07:45:39.463Z'],
+      ['europa', '2026-02-04T01:51:07.077Z'],
+    ] as [string, string][]) {
+      const from = jd(start);
+      const found = findEvents(from, from + 180)
+        .filter((e) => e.kind === 'satellite-shadow' && e.bodies[0] === id)
+        .sort((x, y) => x.jd - y.jd);
+
+      expect(found.length, id).toBeGreaterThan(0);
+      for (let i = 1; i < found.length; i++) {
+        expect(found[i]!.jd - found[i - 1]!.jd, `${id} ${iso(found[i]!.jd)}`).toBeGreaterThan(HOUR);
+      }
+    }
+  });
+});
+
+/*
+ * Одна и та же фаза при любом начале окна (#295).
+ *
+ * Фазу затмения решает сравнение расстояния до оси тени с порогом, и у
+ * перечисленных ниже затмений порог стоит в сотых долях от этого расстояния.
+ * Ошибка уточнения в полчаса уносит тень на сотни-тысячи км - и реальное
+ * полное или кольцеобразное затмение становится частным. Момент обязан
+ * сходиться к одному значению, как бы ни началось окно.
+ */
+describe('фаза не зависит от начала окна', () => {
+  /** Начало окна сдвигают на доли суток: ровно так же сдвигает его сцена. */
+  const shifts = [0, 0.11, 0.37, 1.37];
+
+  function expectSameAnswer(
+    name: string,
+    expected: string,
+    search: (from: number, to: number) => { phase?: string; jd: number }[],
+    at: number,
+    within: number,
+  ) {
+    const moments: number[] = [];
+
+    for (const shift of shifts) {
+      const from = at - 3 + shift;
+      const near = search(from, from + 10).filter((e) => Math.abs(e.jd - at) < within);
+      const label = `${name} при начале окна со сдвигом ${shift} сут`;
+
+      expect(near, label).toHaveLength(1);
+      expect(near[0]!.phase, label).toBe(expected);
+      moments.push(near[0]!.jd);
+    }
+
+    // Одно событие - один момент. Минута здесь не придумана: именно она
+    // разделяет в этих затмениях две фазы.
+    expect((Math.max(...moments) - Math.min(...moments)) * 24 * 60, name).toBeLessThan(1);
+  }
+
+  it('лунное затмение 26 мая 2021 года - полное при любом начале окна', () => {
+    expectSameAnswer('лунное 2021-05-26', 'total', (a, b) => lunarEclipses(a, b), jd('2021-05-26T11:13:00Z'), 2);
+  });
+
+  it('солнечное затмение 31 мая 2003 года - кольцеобразное', () => {
+    expectSameAnswer('солнечное 2003-05-31', 'annular', (a, b) => solarEclipses(a, b), jd('2003-05-31T04:00:00Z'), 2);
+  });
+
+  it('солнечное затмение 28 февраля 2044 года - кольцеобразное', () => {
+    expectSameAnswer('солнечное 2044-02-28', 'annular', (a, b) => solarEclipses(a, b), jd('2044-02-28T20:13:00Z'), 2);
+  });
+
+  it('тень Деймоса 25 августа 2026 года - кольцеобразная, а не частная', () => {
+    expectSameAnswer(
+      'тень Деймоса 2026-08-25',
+      'annular',
+      (a, b) => satelliteShadows('deimos', a, b),
+      jd('2026-08-25T00:30:00Z'),
+      0.2,
+    );
   });
 });

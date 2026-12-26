@@ -42,6 +42,7 @@ export class BodyList {
   private readonly rows: Row[] = [];
   private age = REFRESH_SECONDS;
   private open = false;
+  private opened: () => void = () => {};
   private activeId: string | null = null;
 
   constructor(
@@ -126,6 +127,14 @@ export class BodyList {
     return this.root;
   }
 
+  /**
+   * Задаётся после создания, а не в конструкторе: списки видов и событий
+   * создаются ниже, и в момент постройки этой панели их ещё нет.
+   */
+  onOpen(handler: () => void): void {
+    this.opened = handler;
+  }
+
   setOpen(open: boolean): void {
     if (open === this.open) return;
     this.open = open;
@@ -133,6 +142,7 @@ export class BodyList {
     this.list.inert = !open;
     setExpanded(this.toggleButton, open);
     this.updateToggleLabel();
+    if (open) this.opened();
     // Панель бесполезна, пока мышь захвачена полётом: курсора нет, кликать
     // нечем. Поэтому открытие панели захват отпускает.
     if (open && document.pointerLockElement) document.exitPointerLock();

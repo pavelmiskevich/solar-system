@@ -6,7 +6,13 @@ import {
   strings,
   type Dictionary,
 } from '../i18n';
-import { cycleDistanceUnit, distanceUnit, formatDistance, unitName } from './distanceUnits';
+import {
+  cycleDistanceUnit,
+  distanceUnit,
+  formatDistance,
+  onDistanceUnitChange,
+  unitName,
+} from './distanceUnits';
 
 /** Скорость света, км/с - ориентир для показаний скорости. */
 const C = 299_792.458;
@@ -78,24 +84,24 @@ export function makeUnitToggle(node: HTMLElement): void {
   node.setAttribute('role', 'button');
   refreshTitle(node);
   onLanguageChange(() => refreshTitle(node));
-
-  const toggle = () => {
-    cycleDistanceUnit();
-    refreshTitle(node);
-  };
+  // Единицы на все места одни, а подсказок у них столько, сколько показаний.
+  // Обновлять заголовок лишь у того, по кому щёлкнули, - значит оставить
+  // остальные врать: карточка тела предлагала бы «следующие» единицы из
+  // прошлого выбора (#296).
+  onDistanceUnitChange(() => refreshTitle(node));
 
   node.addEventListener('click', (event) => {
     // Показание расстояния бывает внутри кнопки перелёта: щелчок по нему
     // меняет единицы и не должен вдобавок уносить камеру к телу.
     event.stopPropagation();
-    toggle();
+    cycleDistanceUnit();
   });
 
   node.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
     event.stopPropagation();
-    toggle();
+    cycleDistanceUnit();
   });
 }
 
