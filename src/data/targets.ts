@@ -1,3 +1,5 @@
+import type { Vector3 } from 'three';
+
 import { strings } from '../i18n';
 import { ALL_BODIES, COMETS, PLANETS, SUN, bodyById } from './bodies';
 
@@ -60,4 +62,60 @@ export function listOrder(): string[] {
   for (const comet of COMETS) order.push(comet.id);
 
   return order;
+}
+
+/**
+ * Единый список целей сцены.
+ *
+ * Одна и та же таблица обслуживает подписи, выбор курсором, список тел и
+ * перелёт. Развести их по отдельным спискам означало бы четыре места, где
+ * тело может отсутствовать по недосмотру, и рассинхронизацию между тем, что
+ * подписано, и тем, по чему можно кликнуть.
+ *
+ * Позиции берутся прямо из групп сцены: те уже пересчитаны плавающим началом
+ * координат, то есть заданы относительно камеры - ровно то, что нужно проекции.
+ */
+export interface Target {
+  readonly id: string;
+  /** Имя на текущем языке - читается заново при каждом обращении. */
+  readonly name: string;
+  /** Пометка в списке: звезда, планета, спутник - тоже на текущем языке. */
+  readonly kind: string;
+  readonly color: number;
+  /** Мировая позиция, км. */
+  readonly worldPosition: Vector3;
+  /** Позиция в координатах сцены - камера в начале координат, км. */
+  readonly renderPosition: Vector3;
+  /** Видимый радиус, км. */
+  readonly radius: number;
+  isDrawn(): boolean;
+}
+
+/**
+ * Таблица целей с указателем на id.
+ *
+ * Таблицу собирает запуск страницы - цели живут позициями сцены, а знание о
+ * наборе тел остаётся здесь, рядом с родом и порядком списка. Поиск - по
+ * указателю, как `SolarSystem.find`: целей несколько за кадр, и перебор
+ * стоило бы писать один раз, а не напоминать о себе в каждом месте.
+ */
+export class TargetIndex {
+  private readonly byId = new Map<string, Target>();
+  private readonly list: Target[] = [];
+
+  constructor(targets: Iterable<Target>) {
+    for (const target of targets) {
+      this.byId.set(target.id, target);
+      this.list.push(target);
+    }
+  }
+
+  /** Все цели в порядке регистрации: подписи, выбор курсором, список тел. */
+  get all(): readonly Target[] {
+    return this.list;
+  }
+
+  find(id: string): Target | undefined {
+    return this.byId.get(id);
+  }
 }
